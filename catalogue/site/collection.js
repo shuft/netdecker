@@ -58,7 +58,7 @@ async function openSet(code) {
   SET = { code, name: p ? p.name : code, cards: null }; cdraft = {}; csaved = {}; ctab = "check";
   $("dmsg").textContent = ""; $("dmsg").className = "msg";
   $("setdlg").showModal(); renderSet();
-  const j = await api(`/api/products/${encodeURIComponent(code)}/cards`).catch((err) => ({ error: err.message }));
+  const j = await api(`api/products/${encodeURIComponent(code)}/cards`).catch((err) => ({ error: err.message }));
   if (!SET || SET.code !== code) return;
   if (j.error) { SET.error = j.error; return renderSet(); }
   setCards(j.cards);
@@ -132,11 +132,11 @@ $("dsave").onclick = async () => {
   const code = SET.code, checks = { [code]: Object.fromEntries(cchanges().map((t) => [t, cdraft[t] || [null, ""]])) };
   $("dsave").disabled = true; $("dmsg").className = "msg"; $("dmsg").textContent = "Saving and rebuilding the deck list…";
   try {
-    const j = await api("/api/checks", { checks });
+    const j = await api("api/checks", { checks });
     const keep = { ...draft }, skeep = { ...sdraft };   // unsaved set and singles changes survive
     load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
     CARDLIST = null;
-    const c = await api(`/api/products/${encodeURIComponent(code)}/cards`);
+    const c = await api(`api/products/${encodeURIComponent(code)}/cards`);
     if (SET && SET.code === code) { setCards(c.cards); $("dmsg").className = "msg ok";
       $("dmsg").textContent = `Saved ${j.titles} card${j.titles === 1 ? "" : "s"}. ${j.state.summary.cards.toLocaleString()} cards owned.`; renderSet(); }
   } catch (err) {
@@ -197,7 +197,7 @@ $("save").onclick = async () => {
   for (const p of S.packs) packs[p.code] = draft[p.code];
   for (const p of S.prebuilts) prebuilts[p.code] = draft[p.code];
   try {
-    const j = await api("/api/products", { packs, prebuilts, singles: sdraft });
+    const j = await api("api/products", { packs, prebuilts, singles: sdraft });
     load(j.state);
     CARDLIST = null; loadCards();
     const decks = (j.log.match(/-> (\d+) distinct decks/) || [])[1];
@@ -274,7 +274,7 @@ function upload(andProcess) {
   if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { upMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
   if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { upMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", `/api/batches/upload?name=${encodeURIComponent(name)}`);
+  xhr.open("POST", `api/batches/upload?name=${encodeURIComponent(name)}`);
   xhr.setRequestHeader("Content-Type", "application/zip");
   setUploading(true); upMsg(""); $("uprog").hidden = false;
   xhr.upload.onprogress = (e) => { if (!e.lengthComputable) return; const pc = Math.round(100 * e.loaded / e.total);
@@ -301,7 +301,7 @@ $("uponly").onclick = () => upload(false);
 $("upgo").onclick = () => upload(true);
 
 async function startProcess(name, side, hints) {   // no hints: the ones saved for the batch
-  try { await api(`/api/batches/${encodeURIComponent(name)}/process`, hints ? { side, hints } : { side }); }
+  try { await api(`api/batches/${encodeURIComponent(name)}/process`, hints ? { side, hints } : { side }); }
   catch (err) { return { ok: false, error: err.message }; }
   if (!polling) poll(name);
   return { ok: true };
@@ -400,7 +400,7 @@ hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) {},
   drawUpHints(); if (focus) $("uphints").querySelector(focus).focus(); });
 hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
 async function saveHints(name, side, hints) {
-  try { await api(`/api/batches/${encodeURIComponent(name)}/hints`, { side, hints }); return { ok: true }; }
+  try { await api(`api/batches/${encodeURIComponent(name)}/hints`, { side, hints }); return { ok: true }; }
   catch (err) { return { ok: false, error: err.message }; }
 }
 
@@ -437,7 +437,7 @@ function batchCard(b, running) {
 }
 
 async function loadBatches() {
-  const j = await api("/api/batches");
+  const j = await api("api/batches");
   HF = j.form; setList();
   const failed = new Set(B.filter((b) => b.failed).map((b) => b.name));
   B = j.batches.map((b) => ({ ...b, failed: failed.has(b.name) && !b.running }))
@@ -450,7 +450,7 @@ async function loadBatches() {
 
 function poll(name) {
   const tick = async () => {
-    const s = await api(`/api/batches/${encodeURIComponent(name)}/status`);
+    const s = await api(`api/batches/${encodeURIComponent(name)}/status`);
     const card = [...document.querySelectorAll(".bcard")].find((r) => r.dataset.name === name);
     if (s.running && card && card.querySelector(".fill")) {
       const runs = [s.reads.low, s.reads.medium, s.reads.xhigh], done = runs.reduce((a, b) => a + b, 0), total = 3 * s.photos || 1;
@@ -489,7 +489,7 @@ $("batches").addEventListener("click", async (e) => {
     const keepCards = act === "keep-cards", b = B.find((x) => x.name === name);
     card.querySelectorAll(".confirm button").forEach((x) => { x.disabled = true; });
     btn.textContent = "Deleting…";
-    const j = await api(`/api/batches/${encodeURIComponent(name)}/delete`, { keep_cards: keepCards }).catch((err) => ({ error: err.message }));
+    const j = await api(`api/batches/${encodeURIComponent(name)}/delete`, { keep_cards: keepCards }).catch((err) => ({ error: err.message }));
     confirming = null;
     if (j.error) upMsg(`Couldn't delete ${name}: ${j.error}`, "err");
     else {
@@ -509,7 +509,7 @@ const CARD_BY = {};
 async function loadCards() {
   if (CARDLIST) return;
   CARDLIST = [];
-  const j = await api("/api/cards");
+  const j = await api("api/cards");
   CARDLIST = j.cards;
   for (const c of CARDLIST) CARD_BY[c.title] = c;
   renderSingles(); fillTitles(); if (view() === "batch") renderBatch();
@@ -566,7 +566,7 @@ function showReview(name) {
 let PH = null, pIdx = 0, pSel = null;   // the open batch's /photos; the photo shown; the chosen pocket
 const SETTLED = "settled by the close-up read";   // a pocket the close-up decided: nothing to check
 const POSRE = /^(?:([LR])-)?r(\d+)c(\d+)$/;
-const photoUrl = (ph, w, turn) => `/api/batches/${encodeURIComponent(PH.name)}/photo/${encodeURIComponent(ph.photo)}.jpg?${w ? `w=${w}&` : ""}${turn ? `t=${turn}&` : ""}v=${ph.v || 0}`;
+const photoUrl = (ph, w, turn) => `api/batches/${encodeURIComponent(PH.name)}/photo/${encodeURIComponent(ph.photo)}.jpg?${w ? `w=${w}&` : ""}${turn ? `t=${turn}&` : ""}v=${ph.v || 0}`;
 const needsCheck = (k) => k.state === "review" || (k.state === "voted" && !!k.flag && k.flag !== SETTLED);
 function posWords(pos) {
   const m = POSRE.exec(pos);
@@ -596,14 +596,14 @@ async function openPhotos(name) {
   if (PH && PH.name === name) return renderPhotos();
   PH = null; pIdx = 0; pSel = null; GED = null; pMsg("", "");
   $("pframe").innerHTML = `<div class="gone">Loading photos…</div>`; $("pstrip").innerHTML = ""; $("ppanel").innerHTML = ""; $("rmeta").textContent = "";
-  const j = await api(`/api/batches/${encodeURIComponent(name)}/photos`).catch((err) => ({ error: err.message }));
+  const j = await api(`api/batches/${encodeURIComponent(name)}/photos`).catch((err) => ({ error: err.message }));
   if (j.error) { $("pframe").innerHTML = `<div class="gone">${esc(j.error)}</div>`; return; }
   PH = j;
   if (PH.reading && !GWATCH) { GWATCH = PH.reading; showReading(0); watchReading(name); }
   renderPhotos();
 }
 async function reloadPhotos() {   // after a change: the same photo and pocket, fresh from the server
-  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/photos`).catch(() => null);
+  const j = await api(`api/batches/${encodeURIComponent(PH.name)}/photos`).catch(() => null);
   if (j) { PH = j; if (pIdx >= PH.photos.length) pIdx = 0; renderPhotos(); }
 }
 
@@ -778,7 +778,7 @@ function placePanel() {   // beside the photo, level with the card (the to-check
 addEventListener("resize", placePanel);
 addEventListener("scroll", placePanel, { passive: true });
 async function lookUpPrintings(title) {
-  const j = await api(`/api/printings?title=${encodeURIComponent(title)}`);
+  const j = await api(`api/printings?title=${encodeURIComponent(title)}`);
   PH.printings[title] = j.printings || [];
   const box = $("pp-title");
   if (box && box.value.trim() === title) $("pp-print").innerHTML = printingOptions(title, j.printings.length === 1 ? j.printings[0].code : "");
@@ -802,7 +802,7 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
 async function savePocket(body) {
   const ph = PH.photos[pIdx], btns = $("ppanel").querySelectorAll("button, input, select");
   btns.forEach((x) => { x.disabled = true; }); $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Saving…";
-  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/pockets`, { photo: ph.photo, pos: pSel, ...body })
+  const j = await api(`api/batches/${encodeURIComponent(PH.name)}/pockets`, { photo: ph.photo, pos: pSel, ...body })
     .catch((err) => ({ error: err.message }));
   btns.forEach((x) => { x.disabled = false; });
   if (j.error) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = j.error; return; }
@@ -816,7 +816,7 @@ async function savePocket(body) {
   $("pp-msg").className = "msgline ok"; $("pp-msg").textContent = j.rebuilt ? "Saved. The batch's counts and your decks are updated." : "Saved.";
 }
 async function recheck(title, keep) {   // an earlier change on the Cards tab: keep it as it is, or undo it
-  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/corrections`,
+  const j = await api(`api/batches/${encodeURIComponent(PH.name)}/corrections`,
     keep ? { keep: [title] } : { changes: { [title]: 0 }, note: "undone after the batch was read again" }).catch((err) => ({ error: err.message }));
   if (j.error) { alertPanel(j.error); return; }
   if (!keep && j.state) { const k = { ...draft }, s = { ...sdraft }; load(j.state); Object.assign(draft, k); Object.assign(sdraft, s); render(); renderSingles(); dirty(); }
@@ -1008,7 +1008,7 @@ async function saveGrid(read, automatic) {
   const turn = GED.turn, keep = !turn || GED.touched || GED.hand;   // turned: a grid nobody drew is left to the new reads
   const body = { photo, turn, read: read || !!turn, frame: automatic || !keep ? null
     : { pages: GED.pages.map((pg) => ({ corners: pg.corners.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]), rows: pg.rows, cols: pg.cols })) } };
-  const j = await api(`/api/batches/${encodeURIComponent(name)}/grid`, body).catch((err) => ({ error: err.message }));
+  const j = await api(`api/batches/${encodeURIComponent(name)}/grid`, body).catch((err) => ({ error: err.message }));
   btns.forEach((x) => { x.disabled = false; });
   if (j.error) { $("gmsg").className = "msgline err"; $("gmsg").textContent = j.error; return; }
   if (j.state) { const k = { ...draft }, s = { ...sdraft }; load(j.state); Object.assign(draft, k); Object.assign(sdraft, s); render(); renderSingles(); dirty(); }
@@ -1032,14 +1032,14 @@ async function watchReading(name) {   // a photo read again: wait, then show wha
   let s = { running: true };
   while (s.running) {
     await new Promise((ok) => setTimeout(ok, 3000));
-    try { s = await api(`/api/batches/${encodeURIComponent(name)}/status`); } catch { continue; }
+    try { s = await api(`api/batches/${encodeURIComponent(name)}/status`); } catch { continue; }
     if (s.running && here()) showReading(Math.round((Date.now() - t0) / 1000));
   }
   GWATCH = null;
   const last = (s.log || []).filter((l) => l.trim()).pop() || "";
   if (s.exit) { if (here()) pMsg("err", `${whole ? `Reading ${photo} again` : `Reading the cards on ${photo}`} stopped: ${last}`); }
   else {
-    const st = await api("/api/state"), k = { ...draft }, sd = { ...sdraft };
+    const st = await api("api/state"), k = { ...draft }, sd = { ...sdraft };
     load(st); Object.assign(draft, k); Object.assign(sdraft, sd); render(); renderSingles(); dirty();
     if (BATCH && BATCH.name === name && !bchanges().length) BATCH = null;
     if (here()) pMsg("ok", `${whole ? `${photo} was read again` : `The cards on ${photo} were read again`}. The batch's counts and your decks are updated.`);
@@ -1061,7 +1061,7 @@ async function openBatch(name) {
   if (BATCH && BATCH.name === name) return renderBatch();   // keep unsaved changes
   BATCH = null; bdirty(); $("bnote").value = "";
   $("bcards").innerHTML = `<h2>Cards in this batch</h2><div class="pack"><span class="ev">Loading…</span></div>`;
-  const j = await api(`/api/batches/${encodeURIComponent(name)}/cards`).catch((err) => ({ error: err.message }));
+  const j = await api(`api/batches/${encodeURIComponent(name)}/cards`).catch((err) => ({ error: err.message }));
   if (j.error) { $("bcards").innerHTML = `<h2>Cards in this batch</h2><div class="pack"><span class="ev">${esc(j.error)}</span></div>`; return; }
   setBatch(j); renderBatch();
 }
@@ -1111,7 +1111,7 @@ $("bsave").onclick = async () => {
   bdirty("Saving and rebuilding the deck list…");
   const changes = Object.fromEntries(bchanges().map((t) => [t, bdraft[t] || 0]));
   try {
-    const j = await api(`/api/batches/${encodeURIComponent(BATCH.name)}/corrections`, { changes, note: $("bnote").value });
+    const j = await api(`api/batches/${encodeURIComponent(BATCH.name)}/corrections`, { changes, note: $("bnote").value });
     setBatch(j); $("bnote").value = "";
     const keep = { ...draft }, skeep = { ...sdraft };   // unsaved set and singles changes survive
     load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
@@ -1123,5 +1123,5 @@ $("bsave").onclick = async () => {
   }
 };
 
-api("/api/state").then((s) => { $("main").hidden = $("views").hidden = false; load(s); showView(); loadBatches(); })
+api("api/state").then((s) => { $("main").hidden = $("views").hidden = false; load(s); showView(); loadBatches(); })
   .catch(() => { $("offline").hidden = false; });

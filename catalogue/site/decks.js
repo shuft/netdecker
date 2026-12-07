@@ -1,10 +1,10 @@
-/* The deck browser: All decks, Assembled and Most wanted, from window.CARDS and window.DECKS (/api/decks.js,
+/* The deck browser: All decks, Assembled and Most wanted, from window.CARDS and window.DECKS (api/decks.js,
    worked out from the collection when the page asks). Uses common.js ($, esc, api). */
 if (!window.DECKS) {
   document.getElementById("offline").hidden = false;
   document.querySelector(".layout").hidden = true;
   if (location.protocol !== "file:") document.getElementById("offline").innerHTML =
-    `<h2>The deck data didn't load</h2><p>The server couldn't build it: <a href="/api/decks.js">/api/decks.js</a> says why.</p>`;
+    `<h2>The deck data didn't load</h2><p>The server couldn't build it: <a href="api/decks.js">api/decks.js</a> says why.</p>`;
   throw new Error("no deck data");
 }
 const FACTION_NAMES = {
@@ -35,7 +35,7 @@ const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
 let assembled = JSON.parse(localStorage.getItem("assembled") || "[]").filter((id) => DECK_BY_ID.has(id));
 async function syncAssembled() {
   try {
-    let ids = (await api("/api/assembled")).assembled;
+    let ids = (await api("api/assembled")).assembled;
     const local = JSON.parse(localStorage.getItem("assembled") || "[]");
     if (!localStorage.getItem("assembledOnServer") && local.length) {   // once per browser: bring its old list over
       ids = await postAssembled({ import: local });   // refused: tried again on the next visit
@@ -46,7 +46,7 @@ async function syncAssembled() {
     recompute(); renderAssembled(); refresh(true);
   } catch { /* no server: keep the local copy */ }
 }
-const postAssembled = (body) => api("/api/assembled", body).then((j) => j.assembled);   // the server's list after the change
+const postAssembled = (body) => api("api/assembled", body).then((j) => j.assembled);   // the server's list after the change
 let avail = {}, usedBy = {};
 const deckCards = (d) => [[d.identity, 1], ...d.cards];
 const isAssembled = (d) => assembled.includes(d.id);
