@@ -2,7 +2,7 @@
 # Code only: every piece of data lives under /data (bind mounts, see docker/README.md).
 #
 # Debian (glibc), not Alpine: pillow-heif's prebuilt wheels need glibc.
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 COPY requirements.txt /app/requirements.txt
 RUN apt-get update \
