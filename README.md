@@ -119,8 +119,8 @@ Everything else is on the Settings page. More on running the container: [docker/
 ## Development
 
 Netdecker is Python's standard library and SQLite on the server, plain HTML, CSS and JavaScript in the browser,
-and no build step. Python 3.9 or later. Reading photos needs `pip install -r requirements.txt` (Pillow), except on a
-Mac, which converts them with `sips`.
+and no build step. Python 3.9 or later runs it; reading photos also needs `pip install -r requirements.txt`
+(Pillow, which needs Python 3.11 or later).
 
 ```
 python3 catalogue/db.py create     # an empty collection: catalogue/netdecker.db
