@@ -19,6 +19,7 @@ python3 -I db.py report
 # The data belongs to $RUN_AS: hand over anything another user left (the image ran as root until 2026-12-07, and a
 # plain `docker exec` still does). Quick when there's nothing to hand over.
 if [ -n "${RUN_AS:-}" ]; then
+  if [ -d /data ]; then chown "$RUN_AS:$RUN_AS" /data; fi  # the folder itself, so it can make new ones in it
   for d in "$NETDECKER_PHOTOS" "$NETDECKER_IMAGES" "$NETDECKER_NRDB" "$NETDECKER_RUNS" "$(dirname "$NETDECKER_DB")"; do
     find "$d" \( ! -user "$RUN_AS" -o ! -group "$RUN_AS" \) -exec chown -h "$RUN_AS:$RUN_AS" {} +
   done
