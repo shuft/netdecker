@@ -51,7 +51,7 @@ jobs:
       - name: Check it
         run: |
           set -x
-          docker top nd -eo uid,args | awk '/serve.py/ { seen = 1; if ($1 != 10001) { print "serve.py runs as " $1; bad = 1 } } END { exit bad || !seen }'
+          docker top nd -eo pid,uid,args | awk '/serve.py/ { seen = 1; if ($2 != 10001) { print "serve.py runs as " $2; bad = 1 } } END { exit bad || !seen }'
           test -z "$(sudo find data ! -user 10001 -print -quit)"
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:8080/api/settings
           sudo test -s data/collection/netdecker-snapshot.db
