@@ -124,3 +124,38 @@ jobs:
           build-args: VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  dockerhub-overview:
+    # The Docker Hub page: this README and a short description, after every publish. Docker Hub gets the README with
+    # its side-by-side screenshots (an HTML table) as plain images, and relative links made to point at GitHub.
+    # Changing the description needs a Docker Hub token with read/write/delete scope; pushing needs only read/write.
+    if: github.event_name == 'push'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      DOCKERHUB_READY: ${{ vars.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - if: env.DOCKERHUB_READY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The README as Docker Hub shows it
+        if: env.DOCKERHUB_READY == 'true'
+        run: |
+          python3 - <<'PY'
+          import re
+          s = open("README.md").read()
+          s = re.sub(r"<table><tr>\s*|</tr></table>\s*", "", s)
+          s = re.sub(r'<td><img src="([^"]+)" alt="([^"]+)"></td>\s*', r"![\2](\1)\n\n", s)
+          assert "<img" not in s and "<table" not in s, "README has HTML Docker Hub may not show"
+          open("dockerhub-readme.md", "w").write(s)
+          PY
+      - if: env.DOCKERHUB_READY == 'true'
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_USERNAME }}/netdecker
+          short-description: "Which Netrunner decks can you build from the cards you own? Self-hosted; reads your binder photos."
+          readme-filepath: ./dockerhub-readme.md
+          enable-url-completion: true
