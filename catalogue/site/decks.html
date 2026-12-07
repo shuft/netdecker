@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Netdecker · Decks</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="decks.css">
+<script src="common.js"></script>
+<script src="/api/decks.js" defer></script>
+<script src="decks.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Netdecker</h1>
+  <nav id="nav"><a href="decks.html" data-mode="decks">Decks</a><a href="decks.html#wanted" data-mode="wanted">Most wanted</a><a href="collection.html">My collection</a></nav>
+  <span class="count" id="count"></span>
+  <a class="setlink" href="settings.html">Settings</a>
+  <button class="theme" id="theme"></button>
+</header>
+<div class="offline" id="offline" hidden>
+  <h2>The deck browser needs its server</h2>
+  <p>It works the decks out from your collection when you open it, so it can't run as a plain file. Open it from the
+    Netdecker server instead.</p>
+  <p>For development on your own computer: <code>python3 catalogue/serve.py</code>, then
+    <a href="http://127.0.0.1:8765/decks.html">http://127.0.0.1:8765/decks.html</a>.</p>
+</div>
+<div class="layout">
+  <aside>
+    <div id="freebox" hidden>
+      <h2>Assembled decks</h2>
+      <div class="seg" id="freeasm">
+        <button data-v="0">Keep assembled</button>
+        <button data-v="1">Take apart</button>
+      </div>
+      <div class="hint" id="freehint"></div>
+    </div>
+
+    <h2>Side</h2>
+    <div class="seg" id="side">
+      <button data-v="runner" class="on">Runner</button>
+      <button data-v="corp">Corp</button>
+    </div>
+
+    <div id="missbox">
+    <h2>Cards missing</h2>
+    <div class="seg" id="miss">
+      <button data-v="0" class="on">None</button>
+      <button data-v="1">Up to 1</button>
+      <button data-v="2">Up to 2</button>
+    </div>
+    </div>
+
+    <h2>Faction</h2>
+    <div id="factions"></div>
+
+    <h2>Identity</h2>
+    <select id="identity"></select>
+
+    <h2>Published</h2>
+    <div class="dates">
+      <label for="from">From</label><input type="date" id="from">
+      <label for="to">To</label><input type="date" id="to">
+    </div>
+
+    <h2>Minimum popularity (♥ + ▲)</h2>
+    <input type="number" id="minscore" min="0" value="0">
+
+    <h2>Search</h2>
+    <input type="search" id="q" placeholder="Deck name or card name">
+
+    <div id="sortbox">
+    <h2>Sort</h2>
+    <select id="sort">
+      <option value="score">Most popular</option>
+      <option value="new">Newest</option>
+      <option value="old">Oldest</option>
+    </select>
+    </div>
+  </aside>
+  <main>
+    <nav class="subtabs" id="dtabs"><a href="#all" data-mode="decks">All decks</a><a href="#assembled" data-mode="assembled">Assembled<span class="n" id="asmcount"></span></a></nav>
+    <div id="list"></div>
+    <button class="more" id="more" hidden>Show more</button>
+  </main>
+</div>
+<div class="shade" id="shade" hidden></div>
+<div class="drawer" id="drawer" hidden></div>
+<img class="preview" id="preview" alt="" hidden>
+</body>
+</html>

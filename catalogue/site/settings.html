@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Netdecker · Settings</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="settings.css">
+<script src="common.js"></script>
+<script src="settings.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Netdecker</h1>
+  <nav><a href="decks.html">Decks</a><a href="decks.html#wanted">Most wanted</a><a href="collection.html">My collection</a></nav>
+  <span class="right"><a href="settings.html" class="on">Settings</a><button class="theme" id="theme"></button></span>
+</header>
+
+<div class="offline" id="offline" hidden>
+  <h2>Settings need the app's server</h2>
+  <p>They're saved in the collection database, so this page can't run as a plain file. Open it from the
+    Netdecker server instead.</p>
+</div>
+
+<div class="layout" id="main" hidden>
+  <nav class="snav" id="snav">
+    <a href="#batches" data-section="batches" class="on">Batch management</a>
+    <a href="#ai" data-section="ai">AI configuration</a>
+    <a href="#nrdb" data-section="nrdb">NetrunnerDB</a>
+    <a href="#storage" data-section="storage">Storage</a>
+  </nav>
+
+  <div class="page" id="sec-batches">
+    <h2>Batch management</h2>
+    <p class="lead">How uploaded photos are turned into cards.</p>
+
+    <section class="group">
+      <h3>Processing</h3>
+      <div class="row">
+        <span class="label"><label for="o_parallel">At the same time</label><button type="button" class="tip"
+          popovertarget="tip_parallel" aria-label="About photos at the same time">?</button></span>
+        <span class="ctl"><input type="number" id="o_parallel" class="short" min="1" max="16"> photos</span>
+        <div popover id="tip_parallel" class="tipbox">How many photos the AI is given at once. Raise the number only if
+          your AI server is powerful enough; otherwise each photo just takes longer.</div>
+      </div>
+      <div class="row">
+        <span class="label"><label for="o_timeout">Timeout</label><button type="button" class="tip"
+          popovertarget="tip_timeout" aria-label="About the timeout">?</button></span>
+        <span class="ctl"><input type="number" id="o_timeout" class="short" min="10" max="7200"> seconds per photo</span>
+        <div popover id="tip_timeout" class="tipbox">How long Netdecker waits for the AI's answer about one photo. If the
+          AI is too slow, Netdecker asks once more, then carries on without that answer.</div>
+      </div>
+      <div class="row">
+        <span class="label">Card check<button type="button" class="tip"
+          popovertarget="tip_crops" aria-label="About the card check">?</button></span>
+        <label class="check"><input type="checkbox" id="o_crops"> Also read each card on its own</label>
+        <span class="help">Adds about 5 seconds per card.</span>
+        <div popover id="tip_crops" class="tipbox">After reading each photo as a whole, Netdecker also cuts out every card
+          and reads each one by itself. That finds cards the whole-photo reading missed, and works out which set each
+          card comes from.</div>
+      </div>
+      <div class="row">
+        <span class="label">Factions and sets<button type="button" class="tip"
+          popovertarget="tip_narrow" aria-label="About factions and sets">?</button></span>
+        <label class="check"><input type="checkbox" id="o_narrow"> By default, only recognise the factions and sets picked on upload</label>
+        <span class="help">Best left off.</span>
+        <div popover id="tip_narrow" class="tipbox">When on, a card from any other faction or set in the photos isn't
+          recognised. This is only the starting choice: the upload form can still change it for each batch.</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="page" id="sec-ai" hidden>
+    <h2>AI configuration</h2>
+    <p class="lead">The AI that reads your card photos.</p>
+
+    <section class="group">
+      <h3>AI server</h3>
+      <div class="row">
+        <span class="label"><label for="o_base_url">Address</label><button type="button" class="tip"
+          popovertarget="tip_base_url" aria-label="About the AI server's address">?</button></span>
+        <input type="text" id="o_base_url" spellcheck="false" autocomplete="off">
+        <div popover id="tip_base_url" class="tipbox">The AI server's address, ending in <code>/v1</code>, such as
+          <code>http://localhost:8080/v1</code>. Any server with an OpenAI-compatible API works.</div>
+      </div>
+      <div class="row">
+        <label for="o_api_key">API key</label>
+        <span class="ctl"><input type="password" id="o_api_key" autocomplete="new-password"><button class="btn" id="o_clearkey" hidden>Remove</button></span>
+        <span class="help" id="o_keyhint"></span>
+      </div>
+      <div class="row">
+        <span class="label"><label for="o_model">Model</label><button type="button" class="tip"
+          popovertarget="tip_model" aria-label="About the model">?</button></span>
+        <span class="ctl"><input type="text" id="o_model" list="o_models" spellcheck="false" autocomplete="off"><button class="btn" id="o_list">List models</button></span>
+        <datalist id="o_models"></datalist>
+        <span class="help" id="o_modelhint"></span>
+        <div popover id="tip_model" class="tipbox">The model must be able to read images. List models asks the AI server
+          which models it has, and lists those that can read images first.</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>Reading</h3>
+      <div class="row">
+        <span class="label"><label for="o_thinking_style">Thinking</label><button type="button" class="tip"
+          popovertarget="tip_thinking" aria-label="About Thinking">?</button></span>
+        <select id="o_thinking_style"></select>
+        <div popover id="tip_thinking" class="tipbox">Some models can be told how much effort to put in. Pick the way your
+          AI server expects to be told, or None if you don't know. With None, the effort levels aren't sent.</div>
+      </div>
+      <div class="row">
+        <span class="label">Effort levels<button type="button" class="tip"
+          popovertarget="tip_levels" aria-label="About effort levels">?</button></span>
+        <span class="levels" id="o_levels" role="group" aria-label="Effort levels"></span>
+        <span class="help" id="o_levelhint"></span>
+        <div popover id="tip_levels" class="tipbox">Each photo is read three times, once at each ticked level from the
+          lowest up, and the three answers are compared. The middle level is also used when reading each card on its own.
+          AI servers don't say which levels they accept, so these are the usual names: add another if your server uses it.</div>
+      </div>
+      <div class="row">
+        <label for="o_max_tokens">Reply limit</label>
+        <span class="ctl"><input type="number" id="o_max_tokens" class="short" min="0"> tokens</span>
+        <span class="help">0 means no limit.</span>
+      </div>
+      <div class="row">
+        <span class="label"><label for="o_image_side">Photo size</label><button type="button" class="tip"
+          popovertarget="tip_image_side" aria-label="About photo size">?</button></span>
+        <span class="ctl"><input type="number" id="o_image_side" class="short" min="256" max="4096"> px on the long side</span>
+        <div popover id="tip_image_side" class="tipbox">Photos are shrunk to this size before being sent to the AI. Larger
+          shows small print better, but each photo takes longer to read.</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>Prompt<button type="button" class="tip"
+          popovertarget="tip_prompt" aria-label="About the prompt">?</button></h3>
+      <div popover id="tip_prompt" class="tipbox">The instructions sent to the AI with each photo. Words in {braces} are
+        filled in from each batch's upload form: {factions}, for example, becomes the factions picked. A line whose
+        {word} has nothing filled in is left out.</div>
+      <div class="prompt">
+        <textarea id="o_prompt" spellcheck="false" aria-label="Prompt"></textarea>
+        <div class="tokens" id="o_tokens"></div>
+        <div class="ctl"><button class="btn" id="o_reset">Reset to default</button><span id="o_pstate"></span></div>
+        <details><summary>Also sent: the answer format the app needs (always added at the end)</summary><pre id="o_reply"></pre></details>
+        <div class="ctl">Show the full prompt as it would be sent for <select id="o_pbatch" aria-label="Batch to preview with"></select>
+          <button class="btn" id="o_preview">Preview</button></div>
+        <pre id="o_pout" hidden></pre>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>Advanced</h3>
+      <div class="row">
+        <span class="label"><label for="o_extra">Extra JSON</label><button type="button" class="tip"
+          popovertarget="tip_extra" aria-label="About extra JSON">?</button></span>
+        <textarea id="o_extra" rows="3" spellcheck="false" placeholder='{"temperature": 0.7}'></textarea>
+        <div popover id="tip_extra" class="tipbox">Extra options sent to the AI server with every photo, for anything not
+          on this page, such as <code>{"temperature": 0.7}</code>.</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>Test</h3>
+      <div class="test">
+        <div class="ctl">Read the first photo of <select id="o_batch" aria-label="Batch to test on"></select> with these settings, saved or not
+          <button class="btn" id="otest">Test read</button></div>
+        <div class="ores" id="ores" hidden></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="page" id="sec-nrdb" hidden>
+    <h2>NetrunnerDB</h2>
+    <p class="lead">Where Netdecker gets its cards, sets and decklists.</p>
+
+    <section class="group">
+      <h3>Card data</h3>
+      <div class="nrdb">
+        <p id="n_have"></p>
+        <div class="ctl"><button class="btn" id="n_refresh">Refresh now</button><button type="button" class="tip"
+          popovertarget="tip_refresh" aria-label="About Refresh now">?</button><span id="n_rstate"></span></div>
+        <div popover id="tip_refresh" class="tipbox">Refresh now downloads NetrunnerDB's latest cards and sets, and the
+          decklists published since the last refresh. A refresh takes a minute or so and leaves your collection as it is.</div>
+        <pre id="n_log" hidden></pre>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>Where from</h3>
+      <div class="row">
+        <span class="label"><label for="n_nrdb_api">Address</label><button type="button" class="tip"
+          popovertarget="tip_nrdb_api" aria-label="About the NetrunnerDB address">?</button></span>
+        <input type="text" id="n_nrdb_api" spellcheck="false" autocomplete="off">
+        <div popover id="tip_nrdb_api" class="tipbox">The web address Netdecker downloads cards, sets and decklists
+          from. Keep NetrunnerDB's own address unless you run a copy of NetrunnerDB on another server.</div>
+      </div>
+      <div class="row">
+        <span class="label"><label for="n_nrdb_images">Card pictures</label><button type="button" class="tip"
+          popovertarget="tip_nrdb_images" aria-label="About card pictures">?</button></span>
+        <input type="text" id="n_nrdb_images" spellcheck="false" autocomplete="off">
+        <div popover id="tip_nrdb_images" class="tipbox">Leave the box empty to download card pictures from NetrunnerDB.
+          To download them from another site, enter that site's web address with {code} where the card's number goes,
+          such as <code>https://example.com/cards/{code}.jpg</code>. Card pictures already downloaded stay as they are.</div>
+      </div>
+      <div class="row">
+        <span class="label"><label for="n_nrdb_recount_days">Recent decklists</label><button type="button" class="tip"
+          popovertarget="tip_nrdb_recount_days" aria-label="About recent decklists">?</button></span>
+        <span class="ctl">Download the last <input type="number" id="n_nrdb_recount_days" class="short" min="0" max="3650"> days again on each refresh</span>
+        <div popover id="tip_nrdb_recount_days" class="tipbox">Votes and favourites on new decklists keep changing for a
+          while. Downloading the recent days again keeps those counts up to date. With 0, a refresh downloads only the days
+          Netdecker doesn't have yet.</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="page" id="sec-storage" hidden>
+    <h2>Storage</h2>
+    <p class="lead">Where Netdecker keeps its data. Changes apply after a restart and move no files.</p>
+    <section class="group" id="s_group"></section>
+  </div>
+</div>
+
+<div class="bar" id="bar" hidden>
+  <span class="msg" id="omsg"></span>
+  <button id="odefaults">Defaults</button>
+  <button id="odiscard" disabled>Discard</button>
+  <button class="primary" id="osave" disabled>Save</button>
+</div>
+</body>
+</html>

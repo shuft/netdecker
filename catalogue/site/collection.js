@@ -1,0 +1,1127 @@
+/* My collection: what you own (sets, singles, set checks) and the photo batches that add to it (upload, reading,
+   the Review screen, a batch's cards). Uses common.js ($, esc, api). */
+let S = null;                 // server state
+let draft = {};               // code -> count (packs and prebuilts)
+const saved = {};             // code -> count as on disk
+let sdraft = {}, ssaved = {}; // title -> singles added by hand (negative: lost or traded)
+let CARDLIST = null;          // every card title, for the singles search
+
+
+function load(state) {
+  S = state;
+  for (const p of [...S.packs, ...S.prebuilts]) saved[p.code] = p.owned;
+  draft = { ...saved };
+  ssaved = Object.fromEntries((S.adjustments || []).map((r) => [r.title, +r.copies]));
+  sdraft = { ...ssaved };
+  $("count").textContent = `${S.summary.titles.toLocaleString()} titles · ${S.summary.cards.toLocaleString()} cards owned`;
+  render(); renderSingles(); dirty();
+}
+
+function changes() { return Object.keys(draft).filter((k) => draft[k] !== saved[k]); }
+function schanges() { return [...new Set([...Object.keys(sdraft), ...Object.keys(ssaved)])].filter((t) => (sdraft[t] || 0) !== (ssaved[t] || 0)); }
+const allChanges = () => changes().length + schanges().length;
+
+function evidenceText(e) {   // why a set counts as owned, as stored ("11 unique seen", "user (collection editor)") in words
+  return String(e || "").split(/;\s*/).filter(Boolean).map((part) => {
+    let m;
+    if ((m = part.match(/^(\d+) (?:titles )?unique(?: to it)? seen$/))) return `your photos show ${m[1]} cards that only come in this set`;
+    if (/^user(?: \(collection editor\))?$/.test(part)) return "added by you";
+    if ((m = part.match(/^user: (.+)$/))) return `added by you (${m[1]})`;
+    return part;
+  }).join("; ");
+}
+function row(p) {
+  const n = draft[p.code];
+  return `<div class="pack${n ? " owned" : ""}${n !== saved[p.code] ? " changed" : ""}" data-code="${p.code}">
+    <span><span class="name">${esc(p.name)}</span>${p.evidence || saved[p.code] ? `<span class="ev">${esc(evidenceText(p.evidence))}${saved[p.code] && p.to_check != null
+      ? `${p.evidence ? " · " : ""}<button class="linkish" data-open="1">${[p.to_check && `${p.to_check} card${p.to_check > 1 ? "s" : ""} to check`,
+        p.missing && `${p.missing} missing`].filter(Boolean).join(" · ") || "all cards accounted for"} ›</button>` : ""}</span>` : ""}</span>
+    <span class="yr">${(p.date || "").slice(0, 4)}</span>
+    <span class="step"><button data-d="-1" ${n ? "" : "disabled"} aria-label="one fewer">−</button><b>${n}</b>
+      <button data-d="1" aria-label="one more">+</button></span></div>`;
+}
+
+/* ---------- set dialog: how many of a set's copies you have, checked by hand ---------- */
+// Each card sits on one tab, by its saved state: To check (photos didn't show every copy, not checked yet),
+// Have (every copy seen in the photos or confirmed by you), Missing (checked, fewer than the set holds).
+let SET = null, ctab = "check";              // SET: {code, name, cards} while the dialog is open
+let cdraft = {}, csaved = {};                // title -> [owned (null: not checked), note]
+const cget = (t) => cdraft[t] || [null, ""];
+const same = (a, b) => JSON.stringify(a || [null, ""]) === JSON.stringify(b || [null, ""]);
+const cchanges = () => [...new Set([...Object.keys(cdraft), ...Object.keys(csaved)])].filter((t) => !same(cdraft[t], csaved[t]));
+const tabOf = (c) => { const n = (csaved[c.title] || [null])[0];
+  return n !== null ? (n < c.copies ? "missing" : "have") : c.seen >= c.copies ? "have" : "check"; };
+const TABS = [["check", "To check"], ["have", "Have"], ["missing", "Missing"]];
+
+async function openSet(code) {
+  const p = [...S.packs, ...S.prebuilts].find((x) => x.code === code);
+  SET = { code, name: p ? p.name : code, cards: null }; cdraft = {}; csaved = {}; ctab = "check";
+  $("dmsg").textContent = ""; $("dmsg").className = "msg";
+  $("setdlg").showModal(); renderSet();
+  const j = await api(`/api/products/${encodeURIComponent(code)}/cards`).catch((err) => ({ error: err.message }));
+  if (!SET || SET.code !== code) return;
+  if (j.error) { SET.error = j.error; return renderSet(); }
+  setCards(j.cards);
+  if (!SET.cards.some((c) => tabOf(c) === "check")) ctab = SET.cards.some((c) => tabOf(c) === "missing") ? "missing" : "have";
+  renderSet();
+}
+function setCards(cards) {
+  SET.cards = cards; cdraft = {}; csaved = {};
+  for (const c of cards) { csaved[c.title] = [c.owned, c.note]; cdraft[c.title] = [c.owned, c.note]; }
+}
+function renderSet() {
+  $("dtitle").textContent = SET.name;
+  if (!SET.cards) { $("dbody").innerHTML = `<p class="hint">${SET.error ? esc(SET.error) : "Loading cards…"}</p>`; $("dtabs").innerHTML = ""; return; }
+  const by = { check: [], have: [], missing: [] };
+  for (const c of SET.cards) by[tabOf(c)].push(c);
+  const copies = SET.cards.reduce((n, c) => n + c.copies, 0), seen = SET.cards.reduce((n, c) => n + c.seen, 0);
+  $("dmeta").textContent = `${SET.cards.length} different cards, ${copies} copies in the set · ${seen} found in your photos`;
+  $("dtabs").innerHTML = TABS.map(([k, label]) => `<button data-tab="${k}" class="${k === ctab ? "on" : ""}">${label}<span class="n">${by[k].length}</span></button>`).join("");
+  const list = by[ctab].sort((a, b) => a.title.localeCompare(b.title));
+  const empty = { check: "Nothing to check: every card was found in your photos or checked by you.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
+  $("dbody").innerHTML = list.length ? list.map(checkRow).join("") : `<p class="hint">${empty}</p>`;
+  const unchecked = ctab === "check" && list.some((c) => cget(c.title)[0] === null);
+  $("dall").hidden = !unchecked;
+  const n = cchanges().length;
+  $("dsave").disabled = !n;
+  $("dclose").textContent = n ? "Discard & close" : "Close";
+  if (!$("dmsg").classList.contains("ok") && !$("dmsg").classList.contains("err") || n)
+    { $("dmsg").className = "msg"; $("dmsg").textContent = n ? `${n} card${n > 1 ? "s" : ""} changed` : ""; }
+}
+function checkRow(c) {
+  const [n, note] = cget(c.title), checked = n !== null, own = checked ? n : c.copies;
+  const photos = c.seen >= c.copies ? "all found in photos" : `${c.seen} found in photos`;
+  const status = !checked ? (c.seen >= c.copies ? "" : "not checked") : n < c.copies ? `you have ${n}: ${c.copies - n} missing` : "checked by you";
+  const fixed = !checked && c.seen >= c.copies;   // the photos showed every copy: nothing to check
+  return `<div class="ccard${same(cdraft[c.title], csaved[c.title]) ? "" : " changed"}" data-t="${esc(c.title)}">
+    <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(c.title)}</span>
+      <span class="ev">${esc([c.side, c.type, `${c.copies} in set`, photos, status].filter(Boolean).join(" · "))}</span></span>
+    <span class="cact">${checked ? `<button class="linkish" data-clear="1" title="Undo your check">clear</button>`
+      : fixed ? "" : `<button class="btn" data-ok="1" title="I have all ${c.copies}">✓</button>`}</span>
+    ${fixed ? "<span></span>" : `<span class="step"><span class="lbl">own</span><button data-d="-1" ${own > 0 ? "" : "disabled"} aria-label="one fewer">−</button>
+      <b class="${checked ? (n < c.copies ? "neg" : "") : "assumed"}">${own}</b>
+      <button data-d="1" ${own < c.copies ? "" : "disabled"} aria-label="one more">+</button></span>`}
+    <input type="text" class="cnote" maxlength="200" placeholder="Note (optional)" value="${esc(note)}" ${checked ? "" : "hidden"}></div>`;
+}
+function closeSet() { SET = null; $("setdlg").close(); }
+
+$("dtabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { ctab = b.dataset.tab; renderSet(); $("dbody").scrollTop = 0; } });
+$("dbody").addEventListener("click", (e) => {
+  const b = e.target.closest("button"), row = b && b.closest(".ccard"); if (!row || !SET) return;
+  const t = row.dataset.t, c = SET.cards.find((x) => x.title === t), [n, note] = cget(t);
+  if (b.dataset.clear) cdraft[t] = [null, ""];
+  else if (b.dataset.ok) cdraft[t] = [c.copies, note];
+  else if (b.dataset.d) cdraft[t] = [Math.max(0, Math.min(c.copies, (n === null ? c.copies : n) + +b.dataset.d)), note];
+  renderSet();
+});
+$("dbody").addEventListener("input", (e) => {
+  if (!e.target.classList.contains("cnote")) return;
+  const t = e.target.closest(".ccard").dataset.t;
+  cdraft[t] = [cget(t)[0], e.target.value];
+  e.target.closest(".ccard").classList.toggle("changed", !same(cdraft[t], csaved[t]));
+  const n = cchanges().length; $("dsave").disabled = !n; $("dclose").textContent = n ? "Discard & close" : "Close";
+  $("dmsg").className = "msg"; $("dmsg").textContent = n ? `${n} card${n > 1 ? "s" : ""} changed` : "";
+});
+$("dall").onclick = () => { for (const c of SET.cards) if (tabOf(c) === "check" && cget(c.title)[0] === null) cdraft[c.title] = [c.copies, cget(c.title)[1]]; renderSet(); };
+$("dclose").onclick = closeSet;
+$("setdlg").addEventListener("cancel", (e) => {   // Esc: don't lose unsaved checks silently
+  if (cchanges().length) { e.preventDefault(); $("dmsg").className = "msg err"; $("dmsg").textContent = "Unsaved changes: Save, or Discard & close."; }
+});
+$("setdlg").addEventListener("close", () => { SET = null; });
+$("dsave").onclick = async () => {
+  const code = SET.code, checks = { [code]: Object.fromEntries(cchanges().map((t) => [t, cdraft[t] || [null, ""]])) };
+  $("dsave").disabled = true; $("dmsg").className = "msg"; $("dmsg").textContent = "Saving and rebuilding the deck list…";
+  try {
+    const j = await api("/api/checks", { checks });
+    const keep = { ...draft }, skeep = { ...sdraft };   // unsaved set and singles changes survive
+    load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
+    CARDLIST = null;
+    const c = await api(`/api/products/${encodeURIComponent(code)}/cards`);
+    if (SET && SET.code === code) { setCards(c.cards); $("dmsg").className = "msg ok";
+      $("dmsg").textContent = `Saved ${j.titles} card${j.titles === 1 ? "" : "s"}. ${j.state.summary.cards.toLocaleString()} cards owned.`; renderSet(); }
+  } catch (err) {
+    $("dmsg").className = "msg err"; $("dmsg").textContent = "Save failed: " + err.message; $("dsave").disabled = !cchanges().length;
+  }
+};
+
+function render() {
+  const q = $("q").value.trim().toLowerCase(), only = $("ownedOnly").checked;
+  const keep = (p, groupName) => (!only || draft[p.code]) && (!q || p.name.toLowerCase().includes(q) || groupName.toLowerCase().includes(q));
+  const groups = [];
+  for (const p of S.packs) {
+    let g = groups[groups.length - 1];
+    if (!g || g.code !== p.cycle) groups.push(g = { code: p.cycle, name: p.cycle_name, items: [] });
+    g.items.push(p);
+  }
+  groups.push({ code: "prebuilts", name: "World Champion decks", items: S.prebuilts });
+  $("sets").innerHTML = groups.map((g) => {
+    const items = g.items.filter((p) => keep(p, g.name));
+    if (!items.length) return "";
+    const own = g.items.filter((p) => draft[p.code]).length;
+    return `<section data-cycle="${g.code}"><h2>${esc(g.name)} <span class="n">${own}/${g.items.length} owned</span>
+      ${g.items.length > 1 ? `<span class="quick"><button data-all="1">Own all</button><button data-all="0">None</button></span>` : ""}</h2>
+      ${items.map(row).join("")}</section>`;
+  }).join("") || `<p class="nomatch">Nothing matches.</p>`;
+}
+
+function dirty(msg, cls) {
+  const n = allChanges(), ns = schanges().length, np = changes().length;
+  $("bar").hidden = view() === "batch" || (view() === "add" && !n);
+  $("dirtydot").hidden = !np; $("dirtydot").textContent = np;
+  $("sdirtydot").hidden = !ns; $("sdirtydot").textContent = ns;
+  $("save").disabled = $("discard").disabled = !n;
+  $("msg").className = "msg" + (cls ? " " + cls : "");
+  $("msg").textContent = msg || (n ? `${n} unsaved change${n > 1 ? "s" : ""}` : "All changes saved.");
+}
+
+$("sets").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.open) return openSet(b.closest(".pack").dataset.code);
+  if (b.dataset.all !== undefined) {
+    const sec = b.closest("section");
+    const items = sec.dataset.cycle === "prebuilts" ? S.prebuilts : S.packs.filter((p) => p.cycle === sec.dataset.cycle);
+    for (const p of items) draft[p.code] = b.dataset.all === "1" ? Math.max(1, draft[p.code]) : 0;
+  } else {
+    const code = b.closest(".pack").dataset.code;
+    draft[code] = Math.max(0, Math.min(9, draft[code] + +b.dataset.d));
+  }
+  render(); dirty();
+});
+$("q").oninput = render;
+$("ownedOnly").onchange = render;
+$("discard").onclick = () => { draft = { ...saved }; sdraft = { ...ssaved }; render(); renderSingles(); dirty(); };
+$("save").onclick = async () => {
+  $("save").disabled = $("discard").disabled = true;
+  dirty("Saving and rebuilding the deck list…");
+  const packs = {}, prebuilts = {};
+  for (const p of S.packs) packs[p.code] = draft[p.code];
+  for (const p of S.prebuilts) prebuilts[p.code] = draft[p.code];
+  try {
+    const j = await api("/api/products", { packs, prebuilts, singles: sdraft });
+    load(j.state);
+    CARDLIST = null; loadCards();
+    const decks = (j.log.match(/-> (\d+) distinct decks/) || [])[1];
+    dirty(`Saved. ${j.state.summary.cards.toLocaleString()} cards owned${decks ? `; ${(+decks).toLocaleString()} decks in the browser` : ""}.`, "ok");
+  } catch (err) {
+    dirty("Save failed: " + err.message, "err");
+    $("save").disabled = $("discard").disabled = !allChanges();
+  }
+};
+
+/* ---------- views ---------- */
+const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash === "#singles" ? "singles"
+  : location.hash.startsWith("#batch/") ? "batch" : "sets");
+function showView() {
+  const v = view();
+  $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-singles").hidden = v !== "singles";
+  $("view-batch").hidden = $("bbar").hidden = v !== "batch";
+  document.querySelector("main").classList.toggle("wide", v === "batch");
+  const sub = location.hash === "#add/history" ? "history" : "new";   // Add cards' tabs
+  $("add-new").hidden = sub !== "new"; $("add-history").hidden = sub !== "history";
+  document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
+  if (v === "singles") loadCards();
+  if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
+  document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
+  if (S) dirty();
+  scrollTo(0, 0);
+}
+window.addEventListener("hashchange", showView);
+
+/* ---------- add from photos ---------- */
+let polling = null, file = null, upSide = "", confirming = null, B = [];
+let HF = { factions: [], uses: [], own: [], narrow: false };   // what the hint fields need (from /api/batches)
+let upHints = {};          // the upload form's hints
+let editing = null;        // the batch card whose hints are open: {name, side, hints}
+const today = new Date().toISOString().slice(0, 10);
+const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
+const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
+
+function pickFile(f) {
+  if (!f) return;
+  if (!/\.zip$/i.test(f.name)) { upMsg(`${f.name} isn't a .zip file.`, "err"); return; }
+  file = f; upMsg("");
+  $("fname").textContent = f.name; $("fsize").textContent = fmtSize(f.size);
+  const base = f.name.replace(/\.zip$/i, "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  $("zipname").value = /^[A-Za-z0-9]/.test(base) ? base : `New ${today}`;
+  $("pick").hidden = true; $("chosen").hidden = false; $("uprog").hidden = true;
+  upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); drawUpHints();
+  setUploading(false); $("zipname").focus(); $("zipname").select();
+}
+function resetUpload() { file = null; $("zip").value = ""; $("pick").hidden = false; $("chosen").hidden = true; }
+function upMsg(text, cls) { $("upmsg").className = "msgline" + (cls ? " " + cls : ""); $("upmsg").textContent = text; }
+function setUploading(on) {
+  for (const id of ["cancel", "uponly", "upgo", "change", "zipname"]) $(id).disabled = on;
+  $("uphints").querySelectorAll("input, button").forEach((x) => { x.disabled = on; });
+}
+
+$("choose").onclick = $("change").onclick = () => $("zip").click();
+$("zip").onchange = () => pickFile($("zip").files[0]);
+$("cancel").onclick = () => { resetUpload(); upMsg(""); };
+$("upside").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; upSide = b.dataset.side;
+  $("upside").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  keepSide(upHints, upSide); drawUpHints(); };
+// drag and drop anywhere on the Add cards view; never let the browser open the file instead
+for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
+$("view-add").addEventListener("dragover", () => {   // a zip dragged over Import history: show the drop zone
+  if (location.hash === "#add/history") location.hash = "#add";
+  $("drop").classList.add("over");
+});
+$("view-add").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("view-add").contains(e.relatedTarget)) $("drop").classList.remove("over"); });
+$("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (!$("uprog").hidden && $("cancel").disabled) return; pickFile(e.dataTransfer.files[0]); });
+
+function upload(andProcess) {
+  const name = $("zipname").value.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { upMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
+  if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { upMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api/batches/upload?name=${encodeURIComponent(name)}`);
+  xhr.setRequestHeader("Content-Type", "application/zip");
+  setUploading(true); upMsg(""); $("uprog").hidden = false;
+  xhr.upload.onprogress = (e) => { if (!e.lengthComputable) return; const pc = Math.round(100 * e.loaded / e.total);
+    $("upbar").style.width = pc + "%"; $("uptext").textContent = pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : "Unpacking photos…"; };
+  xhr.onload = async () => {
+    let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status !== 200) { setUploading(false); $("uprog").hidden = true; upMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
+    resetUpload();
+    const skipped = j.skipped ? ` ${j.skipped} other file${j.skipped > 1 ? "s" : ""} skipped.` : "";
+    if (andProcess) {
+      const r = await startProcess(j.name, upSide, upHints);
+      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”. Processing has started: follow it in Import history.${skipped}` : `${j.photos} photos uploaded as “${j.name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+    } else {
+      const r = await saveHints(j.name, upSide, upHints);
+      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”.${skipped} To process them, find the batch in Import history.`
+        : `${j.photos} photos uploaded as “${j.name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
+    }
+    await loadBatches();
+  };
+  xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; upMsg("Upload failed: is the server still running?", "err"); };
+  xhr.send(file);
+}
+$("uponly").onclick = () => upload(false);
+$("upgo").onclick = () => upload(true);
+
+async function startProcess(name, side, hints) {   // no hints: the ones saved for the batch
+  try { await api(`/api/batches/${encodeURIComponent(name)}/process`, hints ? { side, hints } : { side }); }
+  catch (err) { return { ok: false, error: err.message }; }
+  if (!polling) poll(name);
+  return { ok: true };
+}
+
+/* ---------- a batch's hints: factions, sets, the prompt's text tokens, narrowing ---------- */
+const PACKS = () => S ? S.packs : [];
+let SETPICK = new Map();   // datalist value: pack codes (a pack, or a whole cycle)
+function setList() {
+  if (SETPICK.size || !S) return;   // pack names, and each cycle as a whole
+  const cycles = new Map();
+  for (const p of PACKS()) { SETPICK.set(p.name, [p.code]); cycles.set(p.cycle_name, [...(cycles.get(p.cycle_name) || []), p.code]); }
+  for (const [n, codes] of cycles) if (codes.length > 1) SETPICK.set(`${n} (whole cycle, ${codes.length} packs)`, codes);
+  $("setlist").innerHTML = [...SETPICK.keys()].map((k) => `<option value="${esc(k)}"></option>`).join("");
+}
+const packName = (c) => (PACKS().find((p) => p.code === c) || { name: c }).name;
+const facName = (c, mixed) => { const f = HF.factions.find((x) => x.code === c) || { name: c, side: "" };
+  return f.name === "Neutral" && mixed ? `Neutral ${SIDE_NAMES[f.side]}` : f.name; };
+function keepSide(h, side) {   // a side picked: the other side's factions go
+  if (side && h.factions) h.factions = h.factions.filter((c) => (HF.factions.find((f) => f.code === c) || {}).side === side);
+}
+function hintText(side, h, full) {   // the card's one-line summary (full: every set, for the tooltip)
+  h = h || {}; const parts = [];
+  if ((h.factions || []).length) parts.push(h.factions.map((c) => facName(c, !side)).join(", "));
+  const sets = (h.sets || []).map(packName);
+  if (sets.length) parts.push(full || sets.length <= 2 ? sets.join(", ") : `${sets.slice(0, 2).join(", ")} +${sets.length - 2} more`);
+  for (const [k, v] of Object.entries(h)) if (typeof v === "string" && v) parts.push(k === "note" ? `“${v}”` : `{${k}}: ${v}`);
+  if (!parts.length) return "No hints";
+  return "Hints: " + parts.join(" · ") + (h.narrow ? " · nothing else recognised" : "");
+}
+function hintFields(h, side, where) {   // label and control pairs: a two-column grid lays them out side by side
+  const mixed = !side, fs = HF.factions.filter((f) => mixed || f.side === side);
+  const chips = fs.map((f, i) => `${i && f.side !== fs[i - 1].side ? '<span class="fsep"></span>' : ""}<button type="button" class="fchip${(h.factions || []).includes(f.code) ? " on" : ""}" data-fac="${f.code}" aria-pressed="${(h.factions || []).includes(f.code)}">${esc(facName(f.code, mixed))}</button>`).join("");
+  const sets = (h.sets || []).map((c) => `<span class="schip">${esc(packName(c))}<button type="button" data-unset="${c}" aria-label="Remove ${esc(packName(c))}">×</button></span>`).join("");
+  const text = (k, label, ph) => `<label for="${where}-${k}">${label}</label><input type="text" id="${where}-${k}" data-tok="${k}" maxlength="500" value="${esc(h[k] || "")}" placeholder="${ph}">`;
+  return `<label>Factions</label><span class="fchips">${chips}</span>
+    <label for="${where}-set">Sets</label><span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
+    <span class="hint">Optional. Picking factions and sets tells the AI what to expect, which helps it read the cards.</span>
+    ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
+    ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
+    <span></span><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label>
+    <span class="hint">Only tick if you're sure: cards from any other faction or set won't be recognised.</span>`;
+}
+function drawUpHints() { $("uphints").innerHTML = hintFields(upHints, upSide, "up"); }
+function drawHintDlg(focus) {   // the batch's Edit pop-up: side, factions, sets, note, filter
+  const b = B.find((x) => x.name === editing.name) || {}, other = B.find((x) => x.running);
+  $("htitle").textContent = `Edit ${editing.name}`;
+  $("hbody").innerHTML = `<div class="hgrid">
+    <label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === editing.side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
+    <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
+    ${hintFields(editing.hints, editing.side, "ed")}</div>`;
+  $("hrun").textContent = b.processed ? "Save & run again" : "Save & process";
+  $("hrun").disabled = !!other; $("hrun").title = other ? `${other.name} is being processed` : "";
+  if (focus) { const el = $("hbody").querySelector(focus); if (el) el.focus(); }
+}
+async function hintDlgSave(run) {
+  const btns = ["hcancel", "hsave", "hrun"].map($); btns.forEach((x) => { x.disabled = true; });
+  const r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
+  btns.forEach((x) => { x.disabled = false; });
+  if (!r.ok) { $("hmsg").className = "msg err"; $("hmsg").textContent = r.error; return; }
+  editing = null; $("hdlg").close(); loadBatches();
+}
+$("hsave").onclick = () => hintDlgSave(false);
+$("hrun").onclick = () => hintDlgSave(true);
+$("hcancel").onclick = () => $("hdlg").close();
+$("hdlg").addEventListener("close", () => { editing = null; });
+function drawCards(focus) {
+  $("batches").innerHTML = B.map((b) => batchCard(b, B.find((x) => x.running) ? B.find((x) => x.running).name : null)).join("");
+  if (focus) { const el = $("batches").querySelector(focus); if (el) el.focus(); }
+}
+// one set of listeners each for the upload form and the cards' editor
+function hintEvents(box, state, redraw) {   // state(): {side, hints} being edited, or null
+  box.addEventListener("click", (e) => {
+    const st = state(); if (!st) return;
+    const f = e.target.closest("[data-fac]"), u = e.target.closest("[data-unset]"), s = e.target.closest("[data-hside] button");
+    if (f) {
+      const on = new Set(st.hints.factions || []); on.has(f.dataset.fac) ? on.delete(f.dataset.fac) : on.add(f.dataset.fac);
+      st.hints.factions = HF.factions.map((x) => x.code).filter((c) => on.has(c));
+      f.classList.toggle("on", on.has(f.dataset.fac)); f.setAttribute("aria-pressed", on.has(f.dataset.fac));
+    } else if (u) { st.hints.sets = (st.hints.sets || []).filter((c) => c !== u.dataset.unset); redraw("[list=setlist]"); }
+    else if (s) { st.side = s.dataset.side; keepSide(st.hints, st.side); redraw(); }
+  });
+  const typed = (e) => {
+    const st = state(), el = e.target; if (!st || !box.contains(el)) return;
+    if (el.dataset.tok) st.hints[el.dataset.tok] = el.value;
+    else if (el.hasAttribute("data-narrow")) st.hints.narrow = el.checked;
+    else if (el.getAttribute("list") === "setlist" && SETPICK.has(el.value)) {
+      const want = new Set([...(st.hints.sets || []), ...SETPICK.get(el.value)]);
+      st.hints.sets = PACKS().map((p) => p.code).filter((c) => want.has(c));
+      redraw("[list=setlist]");
+    }
+  };
+  box.addEventListener("input", typed); box.addEventListener("change", typed);
+}
+hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) {}, hints: upHints }), (focus) => {
+  drawUpHints(); if (focus) $("uphints").querySelector(focus).focus(); });
+hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
+async function saveHints(name, side, hints) {
+  try { await api(`/api/batches/${encodeURIComponent(name)}/hints`, { side, hints }); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+}
+
+const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
+function batchCard(b, running) {
+  const pill = b.cards_only ? '<span class="pill done">Cards kept</span>' : b.running ? '<span class="pill run">Processing</span>' : b.failed ? '<span class="pill err">Failed</span>'
+    : b.processed ? '<span class="pill done">Processed</span>' : '<span class="pill">Not processed</span>';
+  const sides = ["corp", "runner", ""].map((s) => `<option value="${s}"${s === b.side ? " selected" : ""}>${SIDE_NAMES[s]}</option>`).join("");
+  return `<div class="bcard" data-name="${esc(b.name)}">
+    <div class="ttl"><b title="${esc(b.name)}">${esc(b.name)}</b>${pill}</div>
+    <div class="meta">${b.cards_only ? `photos removed ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
+      ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${b.cards} card${b.cards === 1 ? "" : "s"} read` : ""}</div>
+    <div class="meta hsum"><span title="${esc(hintText(b.side, b.hints, true))}">${esc(hintText(b.side, b.hints))}</span>
+      <button class="linkbtn" data-act="hints" ${b.running || b.cards_only || confirming === b.name ? "disabled" : ""}
+        ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${Object.keys(b.hints || {}).length ? "Edit" : "Add hints"}</button></div>
+    ${b.running ? `<div><div class="prog"><i class="fill"></i></div><div class="log meta">Starting…</div></div>` : ""}
+    ${confirming === b.name ? `<div class="confirm">${b.cards_only
+        ? `<p>Remove the ${b.cards} cards read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
+           <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Remove cards</button></div>`
+        : b.processed
+        ? `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
+           <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span>
+             <button class="btn" data-act="keep-cards" title="Deletes the photos; the cards stay in your collection">Keep cards</button>
+             <button class="btn danger solid" data-act="drop-cards" title="Deletes the photos and takes their cards out of your collection">Delete cards too</button></div>`
+        : `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good? This can't be undone.</p>
+           <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Delete photos</button></div>`}</div>`
+      : `<div class="row"><select aria-label="Side" ${b.running || b.cards_only ? "disabled" : ""} ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${sides}</select>
+        <button class="btn${b.processed ? "" : " primary"}" data-act="process" ${running || b.cards_only ? "disabled" : ""}
+          title="${b.cards_only ? NO_PHOTOS : running && running !== b.name ? "Another batch is being processed" : ""}">${b.processed ? "Run again" : "Process"}</button></div>
+      <div class="row dock"><button class="btn danger" data-act="delete" ${b.running ? "disabled" : ""}>Delete</button><span class="grow"></span>
+        <button class="btn" data-act="fix" ${b.processed && !b.running ? "" : "disabled"}
+          title="${b.processed ? "" : "Process the batch first"}">Review${b.to_check ? ` · ${b.to_check} to check` : ""}</button></div>`}
+  </div>`;
+}
+
+async function loadBatches() {
+  const j = await api("/api/batches");
+  HF = j.form; setList();
+  const failed = new Set(B.filter((b) => b.failed).map((b) => b.name));
+  B = j.batches.map((b) => ({ ...b, failed: failed.has(b.name) && !b.running }))
+    .sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));
+  $("bcount").textContent = B.length ? `${B.length} batch${B.length === 1 ? "" : "es"} · ${B.reduce((n, b) => n + b.photos, 0)} photos` : "No batches yet.";
+  $("hcount").textContent = B.length || "";
+  $("batches").innerHTML = B.map((b) => batchCard(b, j.running)).join("") || `<p class="aside">No photo batches yet.</p>`;
+  if (j.running && !polling) poll(j.running);
+}
+
+function poll(name) {
+  const tick = async () => {
+    const s = await api(`/api/batches/${encodeURIComponent(name)}/status`);
+    const card = [...document.querySelectorAll(".bcard")].find((r) => r.dataset.name === name);
+    if (s.running && card && card.querySelector(".fill")) {
+      const runs = [s.reads.low, s.reads.medium, s.reads.xhigh], done = runs.reduce((a, b) => a + b, 0), total = 3 * s.photos || 1;
+      const pass = runs.findIndex((n) => n < s.photos);   // the photos are read three times over
+      card.querySelector(".fill").style.width = Math.min(100, 100 * done / total) + "%";
+      const last = (s.log.filter((l) => l.trim()).pop() || "").slice(0, 300);
+      card.querySelector(".log").textContent = pass >= 0 ? `Reading the photos, round ${pass + 1} of 3: ${runs[pass]} of ${s.photos} done`
+        : "Reading each card on its own, then counting up";
+      card.querySelector(".log").title = last;   // the last line of the processing log, for when something goes wrong
+    } else if (s.running && !card) await loadBatches();
+    if (!s.running) {
+      clearInterval(polling); polling = null;
+      await loadBatches();
+      if (s.exit) { const b = B.find((x) => x.name === name); if (b) { b.failed = true; $("batches").innerHTML = B.map((x) => batchCard(x, null)).join(""); } }
+    }
+  };
+  polling = setInterval(tick, 3000); tick();
+}
+
+$("batches").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-act]"); if (!btn) return;
+  const card = btn.closest(".bcard"), name = card.dataset.name, act = btn.dataset.act;
+  if (act === "fix") { location.hash = "#batch/" + encodeURIComponent(name); return; }
+  if (act === "hints") { const b = B.find((x) => x.name === name);
+    editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})) };
+    $("hmsg").textContent = ""; drawHintDlg(); $("hdlg").showModal(); return; }
+  if (act === "delete") { confirming = name; return loadBatches(); }
+  if (act === "keep") { confirming = null; return loadBatches(); }
+  if (act === "process") {
+    document.querySelectorAll('[data-act="process"]').forEach((x) => { x.disabled = true; });
+    const r = await startProcess(name, card.querySelector("select").value);
+    if (!r.ok) upMsg(r.error, "err");
+    return loadBatches();
+  }
+  if (act === "keep-cards" || act === "drop-cards") {
+    const keepCards = act === "keep-cards", b = B.find((x) => x.name === name);
+    card.querySelectorAll(".confirm button").forEach((x) => { x.disabled = true; });
+    btn.textContent = "Deleting…";
+    const j = await api(`/api/batches/${encodeURIComponent(name)}/delete`, { keep_cards: keepCards }).catch((err) => ({ error: err.message }));
+    confirming = null;
+    if (j.error) upMsg(`Couldn't delete ${name}: ${j.error}`, "err");
+    else {
+      upMsg(b && b.cards_only ? `Cards from ${name} removed; collection and decks rebuilt.`
+        : keepCards ? `Photos in ${name} deleted; its ${b ? b.cards : ""} cards stay in your collection.`
+        : `${name} deleted${j.rebuilt ? "; collection and decks rebuilt" : ""}.`, "ok");
+      if (j.state) { const keep = { ...draft }; load(j.state); for (const k in keep) if (k in draft) draft[k] = keep[k]; render(); dirty(); }
+    }
+    return loadBatches();
+  }
+});
+
+window.addEventListener("beforeunload", (e) => { if (allChanges() || bchanges().length || (SET && cchanges().length)) e.preventDefault(); });
+
+/* ---------- singles ---------- */
+const CARD_BY = {};
+async function loadCards() {
+  if (CARDLIST) return;
+  CARDLIST = [];
+  const j = await api("/api/cards");
+  CARDLIST = j.cards;
+  for (const c of CARDLIST) CARD_BY[c.title] = c;
+  renderSingles(); fillTitles(); if (view() === "batch") renderBatch();
+}
+function singleRow(t) {
+  const c = CARD_BY[t] || { side: "", faction: "", type: "", pack: "", owned: 0 };
+  const n = sdraft[t] || 0;
+  const base = c.owned - (ssaved[t] || 0);          // copies before any singles of this card
+  const total = Math.max(0, base + n);
+  const src = (c.sources || "").split(" ");
+  const why = src.includes("single") ? `found in your binder photos (${c.seen})`
+    : c.seen > base ? `your photos show ${c.seen}, your sets account for ${base}${n ? "" : ". Press + for each extra copy that's a single"}` : "";
+  return `<div class="pack${n ? " owned" : ""}${n !== (ssaved[t] || 0) ? " changed" : ""}" data-t="${esc(t)}">
+    <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(t)}</span>
+      <span class="ev">${esc([c.side, c.type, c.pack, why].filter(Boolean).join(" · "))}</span></span>
+    <span class="own" title="copies you'd own">own ${total}</span>
+    <span class="step"><button data-d="-1" ${n <= -Math.min(9, base) ? "disabled" : ""} aria-label="one fewer">−</button>
+      <b class="${n < 0 ? "neg" : ""}">${n > 0 ? "+" + n : n}</b><button data-d="1" ${n >= 9 ? "disabled" : ""} aria-label="one more">+</button></span></div>`;
+}
+function renderSingles() {
+  if (!CARDLIST || !CARDLIST.length) { $("mysingles").innerHTML = `<h2>Your singles</h2><div class="pack"><span class="ev">Loading cards…</span></div>`; return; }
+  // hand-added, found by the photos outside any set, or seen more often than the sets explain
+  const mine = [...new Set([...Object.keys({ ...ssaved, ...sdraft }).filter((t) => sdraft[t] || ssaved[t]),
+    ...CARDLIST.filter((c) => c.sources.split(" ").includes("single") || c.seen > c.owned - (ssaved[c.title] || 0)).map((c) => c.title)])].sort();
+  $("mysingles").innerHTML = `<h2>Your singles <span class="n">${mine.length ? `${mine.length} card${mine.length > 1 ? "s" : ""}` : ""}</span></h2>` +
+    (mine.length ? mine.map(singleRow).join("") : `<div class="pack"><span class="ev">None yet. Find a card below and press +.</span></div>`);
+  const q = $("sq").value.trim().toLowerCase();
+  $("sresults").hidden = !q;
+  if (!q) return;
+  const hits = CARDLIST.filter((c) => c.title.toLowerCase().includes(q))
+    .sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || a.title.localeCompare(b.title));
+  $("sresults").innerHTML = `<h2>Matches <span class="n">${hits.length > 30 ? `first 30 of ${hits.length}` : hits.length}</span></h2>` +
+    (hits.length ? hits.slice(0, 30).map((c) => singleRow(c.title)).join("") : `<div class="pack"><span class="ev">No card matches “${esc(q)}”.</span></div>`);
+}
+$("sq").oninput = renderSingles;
+$("view-singles").addEventListener("click", (e) => {
+  const b = e.target.closest(".step button"); if (!b) return;
+  const t = b.closest(".pack").dataset.t;
+  sdraft[t] = Math.max(-9, Math.min(9, (sdraft[t] || 0) + +b.dataset.d));
+  renderSingles(); dirty();
+});
+
+/* ---------- the Review screen: Photos (each photo with what was read on it) and Cards (the counts) ---------- */
+const rtab = () => (location.hash.split("/")[2] === "cards" ? "cards" : "photos");
+function showReview(name) {
+  const tab = rtab(), enc = encodeURIComponent(name);
+  $("rtitle").textContent = `Review: ${name}`;
+  document.querySelectorAll("#rtabs a").forEach((a) => {
+    a.href = `#batch/${enc}${a.dataset.rtab === "cards" ? "/cards" : ""}`; a.classList.toggle("on", a.dataset.rtab === tab); });
+  $("rphotos").hidden = tab !== "photos"; $("rcards").hidden = tab !== "cards"; $("bbar").hidden = tab !== "cards";
+  if (tab === "photos") openPhotos(name); else openBatch(name);
+}
+
+let PH = null, pIdx = 0, pSel = null;   // the open batch's /photos; the photo shown; the chosen pocket
+const SETTLED = "settled by the close-up read";   // a pocket the close-up decided: nothing to check
+const POSRE = /^(?:([LR])-)?r(\d+)c(\d+)$/;
+const photoUrl = (ph, w, turn) => `/api/batches/${encodeURIComponent(PH.name)}/photo/${encodeURIComponent(ph.photo)}.jpg?${w ? `w=${w}&` : ""}${turn ? `t=${turn}&` : ""}v=${ph.v || 0}`;
+const needsCheck = (k) => k.state === "review" || (k.state === "voted" && !!k.flag && k.flag !== SETTLED);
+function posWords(pos) {
+  const m = POSRE.exec(pos);
+  return m ? `${m[1] ? (m[1] === "L" ? "Left page, " : "Right page, ") : ""}row ${m[2]}, column ${m[3]}` : "Not placed on the photo";
+}
+function guess(k) {   // a pocket to check: the card read on its own, else what most whole-photo reads matched
+  const crop = (k.reads || []).find((r) => r.run === "crop" && r.title);
+  if (crop) return crop.title;
+  const n = {}; for (const r of k.reads || []) if (r.title) n[r.title] = (n[r.title] || 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || k.read_title || "";
+}
+function printingOf(title, code) { return ((PH.printings || {})[title] || []).find((x) => x.code === code); }
+const cropTitle = (k) => ((k.reads || []).find((r) => r.run === "crop" && r.title) || {}).title || "";
+function flagWords(f, k) {
+  if (f === SETTLED) return "The whole-photo reads didn't agree, so the card was read on its own to decide.";
+  if (f.startsWith("close-up read: ")) return `Read on its own, the card looks like ${(k && cropTitle(k)) || f.slice(15)}. Check which is right.`;
+  if (f === "the photo shows an empty sleeve here") return "The photo looks like an empty sleeve here, but the reads found a card.";
+  if (f.startsWith("accepted, but")) return "The reads agree this card is on the photo, but not where.";
+  return f;
+}
+function fillTitles() {   // every card title, for the pocket editor's Card box
+  if ($("alltitles").options.length || !CARDLIST || !CARDLIST.length) return;
+  $("alltitles").innerHTML = CARDLIST.map((c) => `<option value="${esc(c.title)}"></option>`).join("");
+}
+
+async function openPhotos(name) {
+  if (PH && PH.name === name) return renderPhotos();
+  PH = null; pIdx = 0; pSel = null; GED = null; pMsg("", "");
+  $("pframe").innerHTML = `<div class="gone">Loading photos…</div>`; $("pstrip").innerHTML = ""; $("ppanel").innerHTML = ""; $("rmeta").textContent = "";
+  const j = await api(`/api/batches/${encodeURIComponent(name)}/photos`).catch((err) => ({ error: err.message }));
+  if (j.error) { $("pframe").innerHTML = `<div class="gone">${esc(j.error)}</div>`; return; }
+  PH = j;
+  if (PH.reading && !GWATCH) { GWATCH = PH.reading; showReading(0); watchReading(name); }
+  renderPhotos();
+}
+async function reloadPhotos() {   // after a change: the same photo and pocket, fresh from the server
+  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/photos`).catch(() => null);
+  if (j) { PH = j; if (pIdx >= PH.photos.length) pIdx = 0; renderPhotos(); }
+}
+
+function pocketLabel(k) {
+  if (k.title) {
+    const p = printingOf(k.title, k.printing);
+    return `<span class="lbl"><b>${esc(k.title)}</b><span>${p ? `${esc(p.pack)} · #${p.number}` : "Set not known"}</span></span>`;
+  }
+  if (k.state === "review") return `<span class="lbl"><b>${esc(guess(k) || "Not recognised")}?</b><span>To check</span></span>`;
+  if (k.state === "fixed") return `<span class="lbl"><b>No card</b><span>Changed by you</span></span>`;
+  return "";
+}
+function renderPhotos() {
+  if (!PH) return;
+  const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
+  const counted = all.filter((k) => k.counted).length;
+  const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
+  $("rmeta").innerHTML = `${counted} card${counted === 1 ? "" : "s"} on ${photos.length} photo${photos.length === 1 ? "" : "s"} · `
+    + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
+  if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
+  const ph = photos[pIdx];
+  $("pstrip").innerHTML = photos.map((x, i) => {
+    const n = x.pockets.filter(needsCheck).length;
+    return `<button class="pthumb${i === pIdx ? " on" : ""}" data-i="${i}" title="${esc(x.photo)}${n ? `: ${n} to check` : ""}">`
+      + `${x.image ? `<img src="${photoUrl(x, 160)}" alt="" loading="lazy">` : `<img alt="">`}${n ? `<span class="n">${n}</span>` : ""}${esc(x.photo)}</button>`;
+  }).join("");
+  const editing = !!GED && GED.photo === ph.photo;
+  if (GED && !editing) GED = null;
+  const again = !!GWATCH && GWATCH.whole && GWATCH.photo === ph.photo;   // being read from the start: its old outlines don't fit
+  const boxed = again ? [] : ph.pockets.filter((k) => k.box), loose = again ? [] : ph.pockets.filter((k) => !k.box);
+  $("pframe").classList.toggle("gedit", editing); document.querySelector("#rphotos .pv").classList.toggle("gedit", editing);
+  $("gbar").hidden = !editing; $("pdmain").hidden = editing;
+  $("pdgrid").hidden = $("pdturn").hidden = !ph.image; $("gedit").disabled = !!GWATCH;
+  $("pdturn").querySelectorAll("button").forEach((b) => { b.disabled = !!GWATCH; b.title = GWATCH ? "Wait for the reading to finish" : ""; });
+  $("gedit").title = GWATCH ? "Wait for the reading to finish" : "Move the grid onto the cards in this photo";
+  putHTML($("pframe"), (ph.image ? `<img id="pimg" src="${photoUrl(ph, 1200, editing ? GED.turn : 0)}" alt="${esc(ph.photo)}">`
+      : `<div class="gone">This photo was deleted.<br>What was read on it is still here.</div>`)
+    + (editing ? `<svg class="gsvg" id="gsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>`
+      + GED.pages.flatMap((pg, p) => pg.corners.map((_, c) => `<span class="gh" data-page="${p}" data-corner="${c}"></span>`)).join("") : "")
+    + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
+      return `<button class="pk ${k.state}${k.state === "voted" && needsCheck(k) ? " flag" : ""}${pSel === k.pos ? " on" : ""}" data-pos="${esc(k.pos)}"
+        data-style="left:${x1 * 100}%;top:${y1 * 100}%;width:${(x2 - x1) * 100}%;height:${(y2 - y1) * 100}%"
+        title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${pocketLabel(k)}</button>`; }).join(""));
+  $("punplaced").hidden = !loose.length;
+  $("punplaced").innerHTML = loose.length ? `<h4>Not placed on the photo</h4><p class="hint">The reads found ${loose.length === 1 ? "this card" : "these cards"} on this photo, but not which pocket ${loose.length === 1 ? "it's" : "they're"} in. Click one to see what was read.</p>` + loose.map((k) =>
+    `<button class="btn${pSel === k.pos ? " primary" : ""}" data-pos="${esc(k.pos)}">${esc(k.title || guess(k) || "Not recognised")}</button>`).join("") : "";
+  $("pwhere").textContent = ph.photo; $("pcount").textContent = `Photo ${pIdx + 1} of ${photos.length}`;
+  $("pprev").disabled = editing || pIdx === 0; $("pnext").disabled = editing || pIdx === photos.length - 1;
+  if (editing) { drawGrid(); renderGbar(); }
+  fitPhoto();
+  const img = $("pimg"); if (img && !img.complete) img.onload = () => { if (pSel) renderPanel(); };
+  renderPanel();
+}
+
+/* The close-up: the full-size photo in a window that starts on the card (a little larger) and can be zoomed and moved.
+   PZ: {photo, pos, w, z, cx, cy}: the window's width as a fraction of the photo at zoom 1, the zoom, and the point
+   of the photo at the window's centre (fractions of its width and height). */
+let PZ = null;
+function cropHtml(ph, k) {
+  const img = $("pimg"), RW = img && img.naturalWidth, RH = img && img.naturalHeight;   // the shown copy: for the shape
+  if (!ph.image || !k.box || !RW) return "";
+  const g = 0.08, [a, b, c, d] = k.box, w0 = c - a, h0 = d - b;
+  const x1 = Math.max(0, a - g * w0), y1 = Math.max(0, b - g * h0), x2 = Math.min(1, c + g * w0), y2 = Math.min(1, d + g * h0);
+  if (!PZ || PZ.photo !== ph.photo || PZ.pos !== k.pos)
+    PZ = { photo: ph.photo, pos: k.pos, w: x2 - x1, z: 1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, home: [(x1 + x2) / 2, (y1 + y2) / 2] };
+  return `<div class="pcrop zoom" id="pzoom" data-style="aspect-ratio:${(x2 - x1) * RW} / ${(y2 - y1) * RH}" role="img" aria-label="Close-up of the card">
+      <img src="${photoUrl(ph)}" alt="" draggable="false">
+      <div class="zbtn"><button type="button" data-z="in" title="Zoom in">+</button><button type="button" data-z="out" title="Zoom out">−</button><button type="button" data-z="fit" title="Back to the whole card">Fit</button></div></div>
+    <div class="zhint">Scroll or pinch to zoom, drag to move around. Double-click to zoom in.</div>`;
+}
+function applyZoom() {
+  const box = $("pzoom"), img = box && box.querySelector("img");
+  if (!img || !img.naturalWidth || !PZ) return;
+  const NW = img.naturalWidth, NH = img.naturalHeight, s = box.clientWidth / (PZ.w * NW) * PZ.z;   // screen px per photo px
+  img.style.transform = `translate(${box.clientWidth / 2 - PZ.cx * NW * s}px, ${box.clientHeight / 2 - PZ.cy * NH * s}px) scale(${s})`;
+  img.style.visibility = "visible";
+}
+function zoomAt(z, px, py) {   // to zoom z, keeping the photo's point under (px, py) in the window where it is
+  const box = $("pzoom"), img = box && box.querySelector("img"); if (!img || !img.naturalWidth) return;
+  const NW = img.naturalWidth, NH = img.naturalHeight, Cw = box.clientWidth, Ch = box.clientHeight;
+  if (px === undefined) { px = Cw / 2; py = Ch / 2; }
+  z = Math.max(0.5, Math.min(12, z));
+  const s = Cw / (PZ.w * NW) * PZ.z, s2 = Cw / (PZ.w * NW) * z;
+  const ix = PZ.cx + (px - Cw / 2) / (NW * s), iy = PZ.cy + (py - Ch / 2) / (NH * s);
+  PZ.z = z; PZ.cx = Math.max(0, Math.min(1, ix - (px - Cw / 2) / (NW * s2))); PZ.cy = Math.max(0, Math.min(1, iy - (py - Ch / 2) / (NH * s2)));
+  applyZoom();
+}
+$("ppanel").addEventListener("wheel", (e) => {
+  const box = e.target.closest("#pzoom"); if (!box) return;
+  e.preventDefault();
+  const r = box.getBoundingClientRect();
+  zoomAt(PZ.z * Math.pow(1.0018, -e.deltaY * (e.deltaMode === 1 ? 16 : 1)), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+$("ppanel").addEventListener("dblclick", (e) => {
+  const box = e.target.closest("#pzoom"); if (!box || e.target.closest(".zbtn")) return;
+  const r = box.getBoundingClientRect(); zoomAt(PZ.z >= 8 ? 1 : PZ.z * 2, e.clientX - r.left, e.clientY - r.top);
+});
+let PDRAG = null;
+$("ppanel").addEventListener("pointerdown", (e) => {
+  const box = e.target.closest("#pzoom"); if (!box || e.target.closest(".zbtn") || e.button !== 0) return;
+  PDRAG = { x: e.clientX, y: e.clientY, cx: PZ.cx, cy: PZ.cy }; box.setPointerCapture(e.pointerId); box.classList.add("drag");
+});
+$("ppanel").addEventListener("pointermove", (e) => {
+  const box = $("pzoom"), img = box && box.querySelector("img"); if (!PDRAG || !img || !img.naturalWidth) return;
+  const s = box.clientWidth / (PZ.w * img.naturalWidth) * PZ.z;
+  PZ.cx = Math.max(0, Math.min(1, PDRAG.cx - (e.clientX - PDRAG.x) / (img.naturalWidth * s)));
+  PZ.cy = Math.max(0, Math.min(1, PDRAG.cy - (e.clientY - PDRAG.y) / (img.naturalHeight * s)));
+  applyZoom();
+});
+for (const ev of ["pointerup", "pointercancel"]) $("ppanel").addEventListener(ev, () => { PDRAG = null; const b = $("pzoom"); if (b) b.classList.remove("drag"); });
+function printingOptions(title, chosen) {
+  const list = (PH.printings || {})[title] || [];
+  return `<option value="">${title ? (list.length ? "Not known" : "Looking up the sets…") : "No card"}</option>` + list.map((p) =>
+    `<option value="${p.code}"${p.code === chosen ? " selected" : ""}>${esc(p.pack)} · #${p.number} · ${p.year}</option>`).join("");
+}
+let pTodo = false;   // the to-check list is open (in the same pop-over)
+function renderPanel() {
+  const ph = PH.photos[pIdx], k = pSel && ph.pockets.find((x) => x.pos === pSel);
+  if (!k) { if (pTodo) return renderTodo(); $("ppanel").hidden = true; return; }
+  pTodo = false; $("ppanel").classList.remove("todo");
+  const flag = k.flag && k.flag !== SETTLED;
+  const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
+    : k.state === "fixed" ? ["fixed", k.title ? "Changed by you. Counted as shown." : "Changed by you: no card here."]
+    : k.state === "empty" ? ["empty", "An empty sleeve. If there's a card here, type its name and press Save."]
+    : flag ? ["flag", `${flagWords(k.flag, k)} It's counted as shown until you change it.`]
+    : ["voted", k.flag === SETTLED ? `${flagWords(SETTLED)} It's counted.` : "The reads agree. This card is counted."];
+  const title = k.title || (k.state === "review" ? guess(k) : "");
+  const fix = title && (PH.corrections || {})[title];
+  const crop = cropHtml(ph, k);
+  const other = flag && cropTitle(k) && cropTitle(k) !== k.title ? cropTitle(k) : "";   // a dispute: one click to take the close-up's card
+  const where = posWords(k.pos);
+  putHTML($("ppanel"), `<button class="x" data-pp="close" aria-label="Close">×</button>
+    <div class="pgrid">
+    <div>${crop || `<div class="pcrop none">No close-up:<br>the photo isn't here</div>`}</div>
+    <div>
+    <h3>${esc(where[0].toUpperCase() + where.slice(1))}</h3>
+    <div class="sub">${esc(ph.photo)}<button class="linkbtn" data-pp="todo">All to check</button></div>
+    <div class="pstate ${state[0]}">${esc(state[1])}${other ? `<div class="usecrop"><button class="btn" data-pp="usecrop" data-title="${esc(other)}">Change to ${esc(other)}</button></div>` : ""}</div>
+    ${fix ? `<p class="hint fixnote">You've also changed the count of ${esc(title)} by ${fix.change > 0 ? "+" : ""}${fix.change} on the Cards tab. That's added on top of the photos.</p>` : ""}
+    <div class="pform">
+      <label for="pp-title">Card</label><input id="pp-title" list="alltitles" value="${esc(title)}" placeholder="No card: an empty sleeve" autocomplete="off">
+      <label for="pp-print">Printing</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
+      <label for="pp-note">Note (optional)</label><input id="pp-note" maxlength="200" value="${esc(k.note || "")}" placeholder="e.g. two copies in this sleeve">
+    </div>
+    <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what the reads found">Undo my change</button>` : ""}
+      <span class="grow"></span><button class="btn primary" data-pp="save">${k.state === "review" ? "Confirm" : "Save"}</button></div>
+    <div class="msgline" id="pp-msg"></div>
+    </div></div>
+    <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
+      `<li><span class="who">${{ low: "Whole photo, 1st read", medium: "Whole photo, 2nd read", xhigh: "Whole photo, 3rd read", crop: "The card on its own" }[r.run] || esc(r.run)}</span>
+        “${esc(r.read || "nothing")}”${r.title ? ` → ${esc(r.title)}` : r.read ? " → not recognised as a card" : ""}</li>`).join("") || "<li>Nothing was read here.</li>"}</ul></details>`);
+  const zoomed = document.querySelector("#pzoom img"); if (zoomed) zoomed.onload = () => applyZoom();
+  $("ppanel").hidden = false; placePanel();
+  if (title && !(PH.printings || {})[title]) lookUpPrintings(title);
+}
+function placePanel() {   // beside the photo, level with the card (the to-check list: under its button), inside the window
+  const pop = $("ppanel"); if (pop.hidden) return;
+  const m = 12, W = pop.offsetWidth, H = pop.offsetHeight, frame = $("pframe").getBoundingClientRect();
+  const sel = pSel && [...document.querySelectorAll("#pframe [data-pos], #punplaced [data-pos]")].find((el) => el.dataset.pos === pSel);
+  const a = pTodo ? ($("rtodo") || $("rmeta")).getBoundingClientRect() : (sel || $("pframe")).getBoundingClientRect();
+  let left, top;
+  if (pTodo) { left = a.left; top = a.bottom + 6; }
+  else {
+    left = frame.right + m + W <= innerWidth - m ? frame.right + m        // the photo stays in view
+      : frame.left - m - W >= m ? frame.left - m - W
+      : a.right + m + W <= innerWidth - m ? a.right + m : a.left - m - W;  // no room beside it: beside the card
+    top = a.top;
+  }
+  pop.style.left = Math.max(m, Math.min(left, innerWidth - W - m)) + "px";
+  pop.style.top = Math.max(m, Math.min(top, innerHeight - H - m)) + "px";
+}
+addEventListener("resize", placePanel);
+addEventListener("scroll", placePanel, { passive: true });
+async function lookUpPrintings(title) {
+  const j = await api(`/api/printings?title=${encodeURIComponent(title)}`);
+  PH.printings[title] = j.printings || [];
+  const box = $("pp-title");
+  if (box && box.value.trim() === title) $("pp-print").innerHTML = printingOptions(title, j.printings.length === 1 ? j.printings[0].code : "");
+}
+function renderTodo() {   // the header's "N to check": what this batch still needs looking at
+  $("ppanel").classList.add("todo");
+  const items = PH.photos.flatMap((x, i) => x.pockets.filter(needsCheck).map((k) => ({ i, photo: x.photo, k })));
+  const rechecks = Object.entries(PH.corrections || {}).filter(([, c]) => c.review);
+  $("ppanel").innerHTML = `<button class="x" data-pp="close" aria-label="Close">×</button><h3>To check</h3><div class="sub">Click one to go to it. Any card on the photo can be clicked to see what was read there, or to change it.</div>`
+    + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
+        <b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
+        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span></button>`).join("")}</div>` : "")
+    + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
+        <p>Before this batch was read again, you ${c.change > 0 ? `added ${c.change}` : `took off ${-c.change}`} by hand on the Cards tab.
+          The photos now show ${c.change > 0 ? "more" : "fewer"}, so your change may count twice.</p>
+        <div class="pact"><button class="btn" data-keep="${esc(t)}">Keep my change</button><button class="btn" data-undo="${esc(t)}">Undo it</button></div></div>`).join("")}</div>` : "")
+    + (items.length || rechecks.length ? "" : `<p class="hint">Nothing to check in this batch.</p>`);
+  $("ppanel").hidden = false; placePanel();
+}
+
+async function savePocket(body) {
+  const ph = PH.photos[pIdx], btns = $("ppanel").querySelectorAll("button, input, select");
+  btns.forEach((x) => { x.disabled = true; }); $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Saving…";
+  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/pockets`, { photo: ph.photo, pos: pSel, ...body })
+    .catch((err) => ({ error: err.message }));
+  btns.forEach((x) => { x.disabled = false; });
+  if (j.error) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = j.error; return; }
+  ph.pockets[ph.pockets.findIndex((x) => x.pos === j.pocket.pos)] = j.pocket;
+  if (j.state) {   // the counts changed: the collection and decks were rebuilt
+    const keep = { ...draft }, skeep = { ...sdraft }; load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
+  }
+  if (BATCH && BATCH.name === PH.name && !bchanges().length) BATCH = null;   // the Cards tab reads its counts again
+  loadBatches();
+  renderPhotos();
+  $("pp-msg").className = "msgline ok"; $("pp-msg").textContent = j.rebuilt ? "Saved. The batch's counts and your decks are updated." : "Saved.";
+}
+async function recheck(title, keep) {   // an earlier change on the Cards tab: keep it as it is, or undo it
+  const j = await api(`/api/batches/${encodeURIComponent(PH.name)}/corrections`,
+    keep ? { keep: [title] } : { changes: { [title]: 0 }, note: "undone after the batch was read again" }).catch((err) => ({ error: err.message }));
+  if (j.error) { alertPanel(j.error); return; }
+  if (!keep && j.state) { const k = { ...draft }, s = { ...sdraft }; load(j.state); Object.assign(draft, k); Object.assign(sdraft, s); render(); renderSingles(); dirty(); }
+  if (BATCH && BATCH.name === PH.name && !bchanges().length) BATCH = null;
+  loadBatches(); reloadPhotos();
+}
+function alertPanel(text) { $("ppanel").insertAdjacentHTML("afterbegin", `<p class="msgline err lead">${esc(text)}</p>`); }
+
+function choose(i, pos) { pIdx = i; pSel = pos; if (pos) pTodo = false; renderPhotos(); }
+function closePanel() { pTodo = false; choose(pIdx, null); }
+$("rmeta").addEventListener("click", (e) => { if (!e.target.closest("#rtodo")) return; pTodo = !pTodo || !!pSel; pSel = null; renderPhotos(); });
+document.addEventListener("mousedown", (e) => {   // a click away from the pop-over closes it (cards, photos and the list open their own)
+  if ($("ppanel").hidden || e.target.closest("#ppanel, #pframe [data-pos], #punplaced [data-pos], #rtodo, #pstrip, #pdrawer")) return;
+  if (!e.target.closest("#rphotos, #view-batch")) return;
+  closePanel();
+});
+$("pstrip").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) choose(+b.dataset.i, null); });
+$("pframe").addEventListener("click", (e) => { const b = e.target.closest("[data-pos]"); if (b) choose(pIdx, b.dataset.pos === pSel ? null : b.dataset.pos); });
+$("punplaced").addEventListener("click", (e) => { const b = e.target.closest("[data-pos]"); if (b) choose(pIdx, b.dataset.pos); });
+$("pprev").onclick = () => choose(Math.max(0, pIdx - 1), null);
+$("pnext").onclick = () => choose(Math.min(PH.photos.length - 1, pIdx + 1), null);
+$("ppanel").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.goto) return choose(+b.dataset.goto, b.dataset.pos);
+  if (b.dataset.keep) return recheck(b.dataset.keep, true);
+  if (b.dataset.undo) return recheck(b.dataset.undo, false);
+  const act = b.dataset.pp;
+  if (b.dataset.z) {   // + / − / Fit (the form keeps what's typed in it)
+    if (b.dataset.z === "fit") { PZ.z = 1; [PZ.cx, PZ.cy] = PZ.home; return applyZoom(); }
+    return zoomAt(PZ.z * (b.dataset.z === "in" ? 1.6 : 1 / 1.6));
+  }
+  if (act === "close") return closePanel();
+  if (act === "todo") { pTodo = true; return choose(pIdx, null); }
+  if (act === "usecrop") {   // fill in the close-up's card; Save keeps it
+    $("pp-title").value = b.dataset.title; $("pp-title").dispatchEvent(new Event("input", { bubbles: true }));
+    $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Press Save to keep it."; return;
+  }
+  if (act === "revert") return savePocket({ revert: true });
+  if (act === "empty") return savePocket({ title: "", printing: "", note: $("pp-note").value });
+  if (act === "save") {
+    const title = $("pp-title").value.trim();
+    if (title && CARDLIST && CARDLIST.length && !CARD_BY[title]) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = `There's no card called “${title}”. Pick one from the list as you type.`; return; }
+    return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value });
+  }
+});
+$("ppanel").addEventListener("input", (e) => {   // a different card typed: its printings
+  if (e.target.id !== "pp-title") return;
+  const t = e.target.value.trim();
+  if (!CARD_BY[t]) return;
+  $("pp-print").innerHTML = printingOptions(t, "");
+  if (!(PH.printings || {})[t]) lookUpPrintings(t);
+  else if (PH.printings[t].length === 1) $("pp-print").value = PH.printings[t][0].code;
+});
+document.addEventListener("keydown", (e) => {   // arrows: the next pocket; Page Up / Page Down: the next photo; Esc: back to the list
+  if (view() !== "batch" || rtab() !== "photos" || !PH || !PH.photos.length || document.querySelector("dialog[open]")) return;
+  if (GED) { if (e.key === "Escape") { e.preventDefault(); GED = null; renderPhotos(); } return; }
+  if (e.key === "Escape" && !$("ppanel").hidden) { e.preventDefault(); return closePanel(); }
+  if (e.target.closest && e.target.closest("input, select, textarea")) return;
+  const ph = PH.photos[pIdx], ks = ph.pockets.filter((k) => k.box);
+  if (e.key === "PageDown" || e.key === "PageUp") { e.preventDefault(); return choose(Math.max(0, Math.min(PH.photos.length - 1, pIdx + (e.key === "PageDown" ? 1 : -1))), null); }
+  if (!e.key.startsWith("Arrow") || !ks.length) return;
+  e.preventDefault();
+  const cur = ks.find((k) => k.pos === pSel), at = (k) => { const m = POSRE.exec(k.pos) || []; return { side: m[1] || "", r: +m[2], c: +m[3] }; };
+  if (!cur) return choose(pIdx, ks[0].pos);
+  const p = at(cur), d = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+  const next = ks.find((k) => { const q = at(k); return q.side === p.side && q.r === p.r + d[0] && q.c === p.c + d[1]; })
+    || (d[1] ? ks[Math.max(0, Math.min(ks.length - 1, ks.indexOf(cur) + d[1]))] : null);
+  if (next) choose(pIdx, next.pos);
+});
+
+/* ---------- the grid editor: where a photo's pockets are, drawn by hand ----------
+   GED: {photo, hand (a grid drawn before), turn (degrees clockwise, shown but not saved yet), touched (the grid moved),
+   pages: [{corners: [[x, y] top left, top right, bottom right, bottom left], rows, cols}]}, corners as fractions of the
+   photo as shown, turned (they may go past its edge, for a row it cuts off). */
+let GED = null, GDRAG = null, GWATCH = null;   // the grid being edited; a drag under way; the photo being read again: {photo, whole}
+const gcopy = (pages) => JSON.parse(JSON.stringify(pages));
+function pageMap(corners) {   // pockets.py page_map: a page's point at u across and v down (0 to 1), in perspective,
+  // so the rows and columns further from the camera come out narrower; split evenly if the corners aren't convex
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = corners;
+  const turn = (p, q, r) => (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+  const turns = corners.map((p, i) => turn(p, corners[(i + 1) % 4], corners[(i + 2) % 4]));
+  if (turns.every((t) => t > 0) || turns.every((t) => t < 0)) {
+    const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+    const den = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / den, h = (dx1 * dy3 - dx3 * dy1) / den;
+    const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+    return (u, v) => { const w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w]; };
+  }
+  return (u, v) => {
+    const tx = x0 + (x1 - x0) * u, ty = y0 + (y1 - y0) * u, bx = x3 + (x2 - x3) * u, by = y3 + (y2 - y3) * u;
+    return [tx + (bx - tx) * v, ty + (by - ty) * v];
+  };
+}
+const gridAt = (pg, u, v) => pageMap(pg.corners)(u, v);   // a point of a page, u across and v down (0 to 1)
+function fitPhoto() {   // the photo, the strip and the panel as tall as the window below the tabs: no scrolling
+  const box = $("rphotos"); if (box.hidden) return;
+  box.style.setProperty("--fit", `${Math.max(360, Math.floor(innerHeight - (box.getBoundingClientRect().top + scrollY) - 16))}px`);
+}
+addEventListener("resize", fitPhoto);
+function startGrid() {
+  const ph = PH.photos[pIdx];
+  if (!ph.image || GWATCH) return;
+  const g = ph.grid || { pages: [{ corners: [[0, 0], [1, 0], [1, 1], [0, 1]], rows: 3, cols: 3 }] };
+  GED = { photo: ph.photo, hand: !!ph.frame, turn: 0, touched: false, pages: gcopy(g.pages).sort((p, q) => p.corners[0][0] - q.corners[0][0]) };
+  pSel = null; pTodo = false; $("gmsg").textContent = ""; renderPhotos();
+}
+function drawGrid() {
+  const P = ([x, y]) => `${(x * 1000).toFixed(1)},${(y * 1000).toFixed(1)}`;
+  const line = (a, b) => `<line x1="${(a[0] * 1000).toFixed(1)}" y1="${(a[1] * 1000).toFixed(1)}" x2="${(b[0] * 1000).toFixed(1)}" y2="${(b[1] * 1000).toFixed(1)}"></line>`;
+  $("gsvg").innerHTML = GED.pages.map((pg, p) => {
+    let s = `<polygon class="gpage" data-page="${p}" points="${pg.corners.map(P).join(" ")}"></polygon>`;
+    for (let j = 1; j < pg.cols; j++) s += line(gridAt(pg, j / pg.cols, 0), gridAt(pg, j / pg.cols, 1));
+    for (let i = 1; i < pg.rows; i++) s += line(gridAt(pg, 0, i / pg.rows), gridAt(pg, 1, i / pg.rows));
+    return s;
+  }).join("");
+  document.querySelectorAll("#pframe .gh").forEach((h) => {
+    const [x, y] = GED.pages[+h.dataset.page].corners[+h.dataset.corner];
+    h.style.left = `${x * 100}%`; h.style.top = `${y * 100}%`;
+  });
+}
+function turnGrid(deg) {   // the photo shown turned deg clockwise, and its grid with it
+  for (let k = 0; k < deg / 90; k++) GED.pages = GED.pages.map((pg) => {
+    const [a, b, c, d] = pg.corners.map(([x, y]) => [1 - y, x]);   // a quarter turn: the left edge goes to the top
+    return { corners: [d, a, b, c], rows: pg.cols, cols: pg.rows };
+  }).sort((p, q) => p.corners[0][0] - q.corners[0][0]);
+  GED.turn = (GED.turn + deg) % 360; renderPhotos();
+}
+$("pdrawer").addEventListener("click", (e) => {   // Turn left / Turn right, in the editor or opening it
+  const b = e.target.closest("[data-turn]"); if (!b) return;
+  if (!GED) startGrid();
+  if (GED) turnGrid(+b.dataset.turn);
+});
+function renderGbar() {
+  const two = GED.pages.length === 2, turned = !!GED.turn;
+  $("gread").textContent = turned ? "Save and read this photo again" : "Save and read these cards again";
+  $("greadhint").textContent = turned ? "Reads the whole photo again, then each card on its own: about 2 minutes."
+    + (GED.touched || GED.hand ? "" : " Leave the grid as it is and the new reads will find the pockets.") : "Reads each card in the grid on its own, about 10 seconds a card.";
+  $("gsave").hidden = turned; $("gacts").classList.toggle("one", turned);   // a turned photo has to be read again
+  $("gpages").querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.pages === GED.pages.length));
+  const sel = (p, k) => `<select data-page="${p}" data-k="${k}">${[1, 2, 3].map((n) => `<option${GED.pages[p][k] === n ? " selected" : ""}>${n}</option>`).join("")}</select>`;
+  $("gsize").innerHTML = GED.pages.map((pg, p) => `<div class="gpg">${two ? `<b>${p ? "Right page" : "Left page"}</b>` : ""}`
+    + `<label>Rows${sel(p, "rows")}</label><label>Columns${sel(p, "cols")}</label></div>`).join("");
+  $("gauto").hidden = !GED.hand || turned;
+}
+$("gedit").onclick = startGrid;
+$("gcancel").onclick = () => { GED = null; renderPhotos(); };
+$("gpages").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pages]"); if (!b || +b.dataset.pages === GED.pages.length) return;
+  if (GED.pages.length === 1) {   // split the page down the middle
+    const pg = GED.pages[0], [a, , , d] = pg.corners, mt = gridAt(pg, 0.5, 0), mb = gridAt(pg, 0.5, 1);
+    GED.pages = [{ corners: [a, mt, mb, d], rows: pg.rows, cols: 3 }, { corners: [mt, pg.corners[1], pg.corners[2], mb], rows: pg.rows, cols: 3 }];
+  } else {   // one page round both
+    const [l, r] = GED.pages;
+    GED.pages = [{ corners: [l.corners[0], r.corners[1], r.corners[2], l.corners[3]], rows: Math.max(l.rows, r.rows), cols: Math.min(3, l.cols + r.cols) }];
+  }
+  GED.touched = true; renderPhotos();
+});
+$("gsize").addEventListener("change", (e) => {
+  const s = e.target.closest("select"); if (!s) return;
+  GED.pages[+s.dataset.page][s.dataset.k] = +s.value; GED.touched = true; drawGrid(); renderGbar();
+});
+$("pframe").addEventListener("pointerdown", (e) => {   // a corner, or a whole page by its middle
+  if (!GED || e.button !== 0) return;
+  const h = e.target.closest(".gh"), pg = e.target.closest(".gpage");
+  if (!h && !pg) return;
+  e.preventDefault();
+  const r = $("pimg").getBoundingClientRect();
+  GDRAG = { page: +(h || pg).dataset.page, corner: h ? +h.dataset.corner : -1, x: e.clientX, y: e.clientY, w: r.width, h: r.height,
+    start: gcopy(GED.pages), el: h };
+  if (h) h.classList.add("drag");
+  $("pframe").setPointerCapture(e.pointerId);
+});
+$("pframe").addEventListener("pointermove", (e) => {
+  if (!GDRAG) return;
+  const was = GDRAG.start[GDRAG.page].corners, now = GED.pages[GDRAG.page].corners, moving = was.filter((_, c) => GDRAG.corner < 0 || GDRAG.corner === c);
+  const limit = (d, i) => Math.max(-0.5 - Math.min(...moving.map((q) => q[i])), Math.min(1.5 - Math.max(...moving.map((q) => q[i])), d));  // half a photo past its edge at most, the page keeping its shape
+  const dx = limit((e.clientX - GDRAG.x) / GDRAG.w, 0), dy = limit((e.clientY - GDRAG.y) / GDRAG.h, 1);
+  for (let c = 0; c < 4; c++) if (GDRAG.corner < 0 || GDRAG.corner === c) now[c] = [was[c][0] + dx, was[c][1] + dy];
+  GED.touched = true; drawGrid();
+});
+for (const ev of ["pointerup", "pointercancel"]) $("pframe").addEventListener(ev, () => {
+  if (!GDRAG) return;
+  if (GDRAG.el) GDRAG.el.classList.remove("drag");
+  GDRAG = null; renderGbar();
+});
+
+async function saveGrid(read, automatic) {
+  const name = PH.name, photo = GED.photo, btns = $("gbar").querySelectorAll("button, select");
+  btns.forEach((x) => { x.disabled = true; }); $("gmsg").className = "msgline"; $("gmsg").textContent = "Saving…";
+  const turn = GED.turn, keep = !turn || GED.touched || GED.hand;   // turned: a grid nobody drew is left to the new reads
+  const body = { photo, turn, read: read || !!turn, frame: automatic || !keep ? null
+    : { pages: GED.pages.map((pg) => ({ corners: pg.corners.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]), rows: pg.rows, cols: pg.cols })) } };
+  const j = await api(`/api/batches/${encodeURIComponent(name)}/grid`, body).catch((err) => ({ error: err.message }));
+  btns.forEach((x) => { x.disabled = false; });
+  if (j.error) { $("gmsg").className = "msgline err"; $("gmsg").textContent = j.error; return; }
+  if (j.state) { const k = { ...draft }, s = { ...sdraft }; load(j.state); Object.assign(draft, k); Object.assign(sdraft, s); render(); renderSingles(); dirty(); }
+  if (BATCH && BATCH.name === name && !bchanges().length) BATCH = null;
+  GED = null;
+  if (body.read) { GWATCH = { photo, whole: !!turn }; showReading(0); }
+  else pMsg("ok", automatic ? `${photo} is back on its automatic grid.` : `Saved. The cards on ${photo} are placed on the new grid.`);
+  await reloadPhotos(); loadBatches();
+  if (body.read) watchReading(name);
+}
+$("gsave").onclick = () => saveGrid(false, false);
+$("gread").onclick = () => saveGrid(true, false);
+$("gauto").onclick = () => saveGrid(false, true);
+function pMsg(kind, text) { $("pmsg").hidden = !text; $("pmsg").className = `msgline${kind ? " " + kind : ""}`; $("pmsg").textContent = text || ""; }
+function showReading(secs) {
+  const { photo, whole } = GWATCH, t = secs ? ` ${secs} s` : "";
+  pMsg("", whole ? `Reading ${photo} again from the start…${t}. This takes about 2 minutes.` : `Reading the cards on ${photo} on their own…${t}`);
+}
+async function watchReading(name) {   // a photo read again: wait, then show what changed
+  const { photo, whole } = GWATCH, t0 = Date.now(), here = () => PH && PH.name === name;
+  let s = { running: true };
+  while (s.running) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    try { s = await api(`/api/batches/${encodeURIComponent(name)}/status`); } catch { continue; }
+    if (s.running && here()) showReading(Math.round((Date.now() - t0) / 1000));
+  }
+  GWATCH = null;
+  const last = (s.log || []).filter((l) => l.trim()).pop() || "";
+  if (s.exit) { if (here()) pMsg("err", `${whole ? `Reading ${photo} again` : `Reading the cards on ${photo}`} stopped: ${last}`); }
+  else {
+    const st = await api("/api/state"), k = { ...draft }, sd = { ...sdraft };
+    load(st); Object.assign(draft, k); Object.assign(sdraft, sd); render(); renderSingles(); dirty();
+    if (BATCH && BATCH.name === name && !bchanges().length) BATCH = null;
+    if (here()) pMsg("ok", `${whole ? `${photo} was read again` : `The cards on ${photo} were read again`}. The batch's counts and your decks are updated.`);
+  }
+  loadBatches();
+  if (PH && PH.name === name) await reloadPhotos();
+}
+
+/* ---------- batch corrections ---------- */
+let BATCH = null, bdraft = {}, bsaved = {};   // title -> net pocket change in this batch
+const bchanges = () => BATCH ? [...new Set([...Object.keys(bdraft), ...Object.keys(bsaved)])].filter((t) => (bdraft[t] || 0) !== (bsaved[t] || 0)) : [];
+
+function setBatch(j) {
+  BATCH = { name: j.name, cards: j.cards, by: Object.fromEntries(j.cards.map((c) => [c.title, c])) };
+  bsaved = Object.fromEntries(j.cards.filter((c) => c.change).map((c) => [c.title, c.change]));
+  bdraft = { ...bsaved };
+}
+async function openBatch(name) {
+  if (BATCH && BATCH.name === name) return renderBatch();   // keep unsaved changes
+  BATCH = null; bdirty(); $("bnote").value = "";
+  $("bcards").innerHTML = `<h2>Cards in this batch</h2><div class="pack"><span class="ev">Loading…</span></div>`;
+  const j = await api(`/api/batches/${encodeURIComponent(name)}/cards`).catch((err) => ({ error: err.message }));
+  if (j.error) { $("bcards").innerHTML = `<h2>Cards in this batch</h2><div class="pack"><span class="ev">${esc(j.error)}</span></div>`; return; }
+  setBatch(j); renderBatch();
+}
+function batchRow(t) {
+  const c = BATCH.by[t] || { read: 0, notes: [], check: "", ...(CARD_BY[t] || {}) };
+  const n = bdraft[t] || 0, now = c.read + n;
+  const info = [c.side, c.type, c.read ? `read from the photos: ${c.read}` : "not found in the photos", ...(c.notes || []), c.check && "check: " + c.check];
+  return `<div class="pack${n ? " owned" : ""}${n !== (bsaved[t] || 0) ? " changed" : ""}" data-t="${esc(t)}">
+    <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(t)}</span>
+      <span class="ev">${esc(info.filter(Boolean).join(" · "))}</span></span>
+    <span class="own">${n ? (n > 0 ? "+" + n : n) : ""}</span>
+    <span class="step"><button data-d="-1" ${now <= 0 ? "disabled" : ""} aria-label="one fewer">−</button>
+      <b class="${n ? "fixd" : ""}" title="copies in this batch">${now}</b><button data-d="1" ${n >= 99 ? "disabled" : ""} aria-label="one more">+</button></span></div>`;
+}
+function renderBatch() {
+  if (!BATCH) return;
+  const q = $("bq").value.trim().toLowerCase(), only = $("bfixed").checked;
+  const mine = [...new Set([...BATCH.cards.map((c) => c.title), ...Object.keys(bdraft).filter((t) => bdraft[t])])].sort();
+  const shown = mine.filter((t) => (!q || t.toLowerCase().includes(q)) && (!only || bdraft[t] || bsaved[t]));
+  const pockets = mine.reduce((a, t) => a + ((BATCH.by[t] || { read: 0 }).read + (bdraft[t] || 0)), 0);
+  const fixed = mine.filter((t) => bdraft[t]).length;
+  $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${mine.length} different cards · ${pockets} copies${fixed ? ` · ${fixed} changed by you` : ""}</span></h2>` +
+    (shown.length ? shown.map(batchRow).join("") : `<div class="pack"><span class="ev">${q || only ? "Nothing in this batch matches." : "No cards read."}</span></div>`);
+  const other = q && CARDLIST && CARDLIST.length
+    ? CARDLIST.filter((c) => !mine.includes(c.title) && c.title.toLowerCase().includes(q))
+      .sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || a.title.localeCompare(b.title)) : [];
+  $("bother").hidden = !q;
+  if (q) $("bother").innerHTML = `<h2>Not in this batch <span class="n">${other.length > 20 ? `first 20 of ${other.length}` : other.length}</span></h2>` +
+    (other.length ? other.slice(0, 20).map((c) => batchRow(c.title)).join("") : `<div class="pack"><span class="ev">No other card matches “${esc(q)}”.</span></div>`);
+}
+function bdirty(msg, cls) {
+  const n = bchanges().length;
+  $("bsave").disabled = $("bdiscard").disabled = !n;
+  $("bmsg").className = "msg" + (cls ? " " + cls : "");
+  $("bmsg").textContent = msg || (n ? `${n} card${n > 1 ? "s" : ""} changed` : "No unsaved changes.");
+}
+$("bq").oninput = $("bfixed").onchange = renderBatch;
+$("view-batch").addEventListener("click", (e) => {
+  const b = e.target.closest(".step button"); if (!b || !BATCH) return;
+  const t = b.closest(".pack").dataset.t, read = (BATCH.by[t] || { read: 0 }).read;
+  bdraft[t] = Math.max(-read, Math.min(99, (bdraft[t] || 0) + +b.dataset.d));
+  renderBatch(); bdirty();
+});
+$("bdiscard").onclick = () => { bdraft = { ...bsaved }; renderBatch(); bdirty(); };
+$("bsave").onclick = async () => {
+  $("bsave").disabled = $("bdiscard").disabled = true;
+  bdirty("Saving and rebuilding the deck list…");
+  const changes = Object.fromEntries(bchanges().map((t) => [t, bdraft[t] || 0]));
+  try {
+    const j = await api(`/api/batches/${encodeURIComponent(BATCH.name)}/corrections`, { changes, note: $("bnote").value });
+    setBatch(j); $("bnote").value = "";
+    const keep = { ...draft }, skeep = { ...sdraft };   // unsaved set and singles changes survive
+    load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
+    CARDLIST = null; loadCards(); renderBatch();
+    bdirty(`Saved changes to ${j.titles} card${j.titles === 1 ? "" : "s"}. Your collection and decks are updated.`, "ok");
+  } catch (err) {
+    bdirty("Save failed: " + err.message, "err");
+    $("bsave").disabled = $("bdiscard").disabled = !bchanges().length;
+  }
+};
+
+api("/api/state").then((s) => { $("main").hidden = $("views").hidden = false; load(s); showView(); loadBatches(); })
+  .catch(() => { $("offline").hidden = false; });

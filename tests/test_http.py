@@ -1,0 +1,179 @@
+"""The server's HTTP side: who it answers, what it refuses, how it reports errors, its limits, and the saved AI key.
+Optional HTTPS. Each server runs on a data folder of its own (support.Server): nothing of yours is read or changed."""
+import re, shutil, socket, ssl, subprocess, tempfile, time, unittest
+from pathlib import Path
+
+import support
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = support.Server()
+        cls.fakes = [support.FakeAI(), support.FakeAI()]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+        for f in cls.fakes:
+            f.close()
+
+    # who the server answers
+    def test_answers_its_own_names(self):
+        for host in (f"127.0.0.1:{self.srv.port}", f"localhost:{self.srv.port}", "netdecker.test", "netdecker.test:80",
+                     "localhost:8080", "NetDecker.test:8443", f"[::1]:{self.srv.port}"):  # any port: Docker may publish on any
+            self.assertEqual(self.srv.get("/api/settings", host=host)[0], 200, host)
+
+    def test_health(self):  # Docker's health check and deploy.sh ask this
+        self.assertEqual(self.srv.ok("GET", "/api/health"), {"ok": True, "version": "dev"})
+        self.assertEqual(self.srv.get("/api/health", host="evil.test")[0], 403)
+
+    def test_refuses_other_names(self):
+        for method in ("GET", "HEAD", "POST"):
+            status, _, _ = self.srv.request(method, "/api/settings", host="evil.test", body={} if method == "POST" else None)
+            self.assertEqual(status, 403, method)
+        for host in ("netdecker.test.evil.test", "evil.test:80", "localhost.evil.test:8080"):
+            self.assertEqual(self.srv.get("/api/settings", host=host)[0], 403, host)
+        self.assertIn("ALLOWED_HOSTS", self.srv.get("/collection.html", host="evil.test")[2])
+
+    def test_writes_only_from_its_own_pages(self):
+        p = self.srv.port
+        self.assertEqual(self.srv.post("/api/settings", {}, origin="http://evil.test")[0], 403)
+        self.assertEqual(self.srv.post("/api/settings", {}, origin=f"http://127.0.0.1:{p}")[0], 200)
+        self.assertEqual(self.srv.post("/api/settings", {}, origin=f"https://127.0.0.1:{p}")[0], 200)  # a proxy's https
+        self.assertEqual(self.srv.post("/api/settings", {})[0], 200)  # a script: no Origin
+
+    # errors
+    def test_a_bad_request_gets_400_and_a_message(self):
+        status, _, j = self.srv.get("/api/changes?limit=lots")
+        self.assertEqual(status, 400)
+        self.assertIn("error", j)
+        status, _, j = self.srv.post("/api/assembled", {})  # a field missing: the request's fault, not a bug
+        self.assertEqual((status, j["error"]), (400, 'send {"id": deck, "on": true or false}, or {"import": [deck ids]}'))
+
+    def test_what_isnt_there_gets_404(self):
+        self.assertEqual(self.srv.get("/api/nothing")[0], 404)
+        self.assertEqual(self.srv.post("/api/nothing", {})[0], 404)
+        self.assertEqual(self.srv.get("/api/batches/Nope/photos")[2], {"error": "no processed batch named 'Nope'"})
+        self.assertEqual(self.srv.get("/api/products/core/cards")[0], 404)  # not an owned set
+
+    def test_a_bug_gets_500_and_its_traceback_is_logged(self):
+        cards = Path(self.srv.env["NETDECKER_NRDB"]) / "cards.json"
+        cards.rename(cards.with_suffix(".away"))  # the card data gone: the server can't answer, through no fault of yours
+        try:
+            status, _, j = self.srv.get("/api/cards")
+        finally:
+            cards.with_suffix(".away").rename(cards)
+        self.assertEqual(status, 500)
+        self.assertIn("Something went wrong", j["error"])
+        time.sleep(0.2)
+        log = self.srv.log.read_text()
+        self.assertIn("Traceback", log)
+        self.assertIn("FileNotFoundError", log)
+
+    # limits
+    def test_a_big_body_is_refused_unread(self):
+        with socket.create_connection(("127.0.0.1", self.srv.port), timeout=10) as s:
+            s.sendall(f"POST /api/settings HTTP/1.1\r\nHost: 127.0.0.1:{self.srv.port}\r\n"
+                      f"Content-Type: application/json\r\nContent-Length: {5 * 1024 * 1024}\r\n\r\n{{}}".encode())
+            reply = b""
+            while chunk := s.recv(4096):  # the answer, up to the server closing the connection
+                reply += chunk
+            reply = reply.decode()
+        self.assertRegex(reply, r"^HTTP/1\.[01] 400")
+        self.assertIn("too big", reply)
+
+    def test_the_body_must_be_an_object(self):
+        status, _, j = self.srv.post("/api/settings", None, raw=b"[1, 2]")
+        self.assertEqual((status, j["error"]), (400, "send a JSON object"))
+
+    # what every answer carries, and what isn't served
+    def test_security_headers(self):
+        for path in ("/api/settings", "/collection.html"):
+            h = self.srv.get(path)[1]
+            self.assertEqual(h["X-Content-Type-Options"], "nosniff", path)
+            self.assertEqual(h["X-Frame-Options"], "DENY", path)
+            self.assertEqual(h["Referrer-Policy"], "same-origin", path)
+            csp = h["Content-Security-Policy"]
+            for rule in ("default-src 'self'", "script-src 'self'", "style-src 'self'", "frame-ancestors 'none'"):
+                self.assertIn(rule, csp, path)
+            self.assertNotIn("unsafe", csp, path)
+
+    def test_the_pages_need_nothing_the_policy_refuses(self):
+        """No inline script, style element, style attribute or on…= handler in the pages or their scripts: the
+        Content-Security-Policy would block it. A style worked out while drawing goes in data-style (putHTML)."""
+        refused = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>|<style\b|(?<![\w-])style=|\son[a-z]+=|setAttribute\(\s*[\"']style"
+                             r"|javascript:")
+        for f in sorted((support.CAT / "site").glob("*.html")) + sorted((support.CAT / "site").glob("*.js")):
+            for n, line in enumerate(f.read_text().splitlines(), 1):
+                self.assertIsNone(refused.search(line), f"{f.name}:{n}: {line.strip()[:100]}")
+
+    def test_each_pages_own_files_are_served_fresh(self):
+        types = {".css": "text/css", ".js": "text/javascript"}
+        for page in sorted((support.CAT / "site").glob("*.html")):
+            status, h, html = self.srv.get("/" + page.name)
+            self.assertEqual((status, h["Cache-Control"]), (200, "no-store"), page.name)
+            for name in re.findall(r'<(?:script src|link rel="stylesheet" href)="([^"/][^"]*)"', html):  # not /api/
+                status, h, _ = self.srv.get("/" + name)
+                self.assertEqual(status, 200, f"{page.name} loads {name}")
+                self.assertEqual(h["Content-Type"].split(";")[0], types[Path(name).suffix], name)
+                self.assertEqual(h["Cache-Control"], "no-store", name)  # a new version shows on the next load
+
+    def test_card_images_but_no_folder_listings(self):
+        img = Path(self.srv.env["NETDECKER_IMAGES"])
+        (img / "01001.jpg").write_bytes(b"\xff\xd8not really a jpeg")
+        self.assertEqual(self.srv.get("/img/01001.jpg")[0], 200)
+        for path in ("/img/", "/img/..%2Ftest.db", "/img/../test.db", "/img/.hidden.jpg"):
+            self.assertEqual(self.srv.get(path)[0], 404, path)
+
+    # the saved AI key
+    def test_the_saved_key_goes_only_to_its_own_address(self):
+        a, b = self.fakes
+        try:
+            status, _, j = self.srv.post("/api/settings", {"settings": {"base_url": a.url}, "api_key": "secret"})
+            self.assertEqual((status, j["api_key_set"]), (200, True))
+            a.seen.clear(), b.seen.clear()
+            self.assertEqual(self.srv.post("/api/settings/models", {"settings": {"base_url": a.url}})[0], 200)
+            self.assertEqual(self.srv.post("/api/settings/models", {"settings": {"base_url": b.url}})[0], 200)
+            self.assertEqual({auth for _, auth in a.seen}, {"Bearer secret"})
+            self.assertEqual({auth for _, auth in b.seen}, {None})
+            status, _, j = self.srv.post("/api/settings", {"settings": {"base_url": b.url}})  # a new address, no key
+            self.assertEqual((status, j["key_removed"], j["api_key_set"]), (200, True, False))
+        finally:
+            self.srv.post("/api/settings", {"settings": {"base_url": ""}, "clear_api_key": True})
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a certificate")
+class HttpsTest(unittest.TestCase):
+    """Optional HTTPS: TLS_CERT and TLS_KEY set."""
+
+    def test_serves_https_and_takes_writes_from_https_pages(self):
+        tmp = Path(tempfile.mkdtemp(dir=support.TMP))
+        cert, key = tmp / "cert.pem", tmp / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                        "/CN=127.0.0.1", "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+        srv = support.Server({"TLS_CERT": str(cert), "TLS_KEY": str(key)})
+        try:
+            ctx = ssl.create_default_context(cafile=str(cert))
+            ctx.check_hostname = False
+            import http.client
+            c = http.client.HTTPSConnection("127.0.0.1", srv.port, context=ctx, timeout=30)
+            c.request("POST", "/api/settings", body=b"{}", headers={
+                "Host": f"127.0.0.1:{srv.port}", "Origin": f"https://127.0.0.1:{srv.port}",
+                "Content-Type": "application/json"})
+            self.assertEqual(c.getresponse().status, 200)
+            c.close()
+            with socket.create_connection(("127.0.0.1", srv.port), timeout=10) as s:  # plain http to it: refused
+                s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+                try:
+                    reply = s.recv(100)
+                except ConnectionResetError:
+                    reply = b""
+                self.assertFalse(reply.startswith(b"HTTP/"))
+            self.assertNotIn("Traceback", srv.log.read_text())
+        finally:
+            srv.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

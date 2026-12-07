@@ -1,0 +1,59 @@
+{
+ "data": [
+  {
+   "code": "core",
+   "cycle_code": "core",
+   "date_release": "2012-09-06",
+   "ffg_id": null,
+   "name": "Core Set",
+   "position": 1,
+   "size": 113
+  },
+  {
+   "code": "st",
+   "cycle_code": "spin",
+   "date_release": "2013-11-07",
+   "ffg_id": null,
+   "name": "Second Thoughts",
+   "position": 2,
+   "size": 20
+  },
+  {
+   "code": "core2",
+   "cycle_code": "core2",
+   "date_release": "2017-12-14",
+   "ffg_id": 49,
+   "name": "Revised Core Set",
+   "position": 1,
+   "size": 132
+  },
+  {
+   "code": "sc19",
+   "cycle_code": "sc19",
+   "date_release": "2018-12-21",
+   "ffg_id": null,
+   "name": "System Core 2019",
+   "position": 1,
+   "size": 147
+  },
+  {
+   "code": "sg",
+   "cycle_code": "system-gateway",
+   "date_release": "2021-03-28",
+   "ffg_id": null,
+   "name": "System Gateway",
+   "position": 1,
+   "size": 77
+  },
+  {
+   "code": "su21",
+   "cycle_code": "system-update-2021",
+   "date_release": "2021-03-28",
+   "ffg_id": null,
+   "name": "System Update 2021",
+   "position": 1,
+   "size": 82
+  }
+ ],
+ "success": true
+}

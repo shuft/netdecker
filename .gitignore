@@ -1,0 +1,21 @@
+# Data lives on the server, never in git.
+Photos/
+catalogue/nrdb/
+catalogue/runs/
+catalogue/site/img/
+*.csv
+*.db
+*.db-*
+*.migrating*
+*-dump.sql
+# a checklist of questions about the collection's own cards: data, not code
+catalogue/triage.md
+
+# local
+deploy.env
+# working notes, kept on the developer's machine
+plans/
+# storage places saved on the Settings page
+catalogue/netdecker.json
+__pycache__/
+.DS_Store

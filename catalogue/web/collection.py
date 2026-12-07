@@ -1,0 +1,221 @@
+"""Your collection as the Sets, Singles and Decks pages edit it: sets and pre-built decks owned, singles added or
+taken off, set checks, decks assembled; and the deck browser's data (decks.py), rebuilt after writes that change it.
+"""
+import gzip, hashlib, os, subprocess, sys, threading, time
+
+import db, decks, nrdb, paths, pool as owned
+from web import netrunnerdb
+from web.common import NotFound, reading, writing
+
+
+DECKS_LOCK = threading.Lock()     # one deck data build at a time
+DECK_DATA = {}                    # the last build: key, js, gz, etag, etag_gz, summary
+FETCHING = None                   # the fetch_images.py run under way, if any: one at a time
+
+
+def state():
+    cycles = {c["code"]: c for c in nrdb.cycles()}
+    with reading() as con:
+        have = {r["code"]: r for r in db.rows(con, "SELECT * FROM products")}
+        singles = db.rows(con, "SELECT title, copies, note FROM singles ORDER BY title")
+        cp = owned.card_pool(con)
+        pc = product_checks(con)
+    packs = []
+    for p in sorted(nrdb.packs(), key=lambda p: (cycles.get(p["cycle_code"], {}).get("position", 99), p["position"])):
+        cy = cycles.get(p["cycle_code"], {})
+        packs.append({"code": p["code"], "name": p["name"], "cycle": p["cycle_code"], "cycle_name": cy.get("name", p["cycle_code"]),
+                      "cycle_position": cy.get("position", 99), "date": p.get("date_release") or "", "size": p.get("size"),
+                      "owned": have[p["code"]]["count"] if p["code"] in have else 0,
+                      "evidence": have[p["code"]]["evidence"] if p["code"] in have else "", **pc.get(p["code"], {})})
+    prebuilts = [{"code": p["code"], "name": p["name"], "date": p.get("date_release") or "",
+                  "owned": have[p["code"]]["count"] if p["code"] in have else 0,
+                  "evidence": have[p["code"]]["evidence"] if p["code"] in have else "", **pc.get(p["code"], {})}
+                 for p in sorted(nrdb.prebuilts(), key=lambda p: p.get("date_release") or "")]
+    return {"packs": packs, "prebuilts": prebuilts, "adjustments": singles,
+            "summary": {"titles": len(cp), "cards": sum(r["copies"] for r in cp.values())}}
+
+
+def write_products(con, body):
+    """body: {"packs": {code: count}, "prebuilts": {code: count}}; keeps evidence notes and names of unchanged rows."""
+    packs = {p["code"]: p for p in nrdb.packs()}
+    prebuilts = {p["code"]: p for p in nrdb.prebuilts()}
+    old = {r["code"]: r for r in db.rows(con, "SELECT * FROM products ORDER BY rowid")}
+    new = []
+    for kind, table, names in (("pack", body.get("packs", {}), packs), ("prebuilt", body.get("prebuilts", {}), prebuilts)):
+        for code, n in table.items():
+            if code not in names:
+                raise ValueError(f"unknown {kind} code {code!r}")
+            n = int(n)
+            if not 0 <= n <= 9:
+                raise ValueError(f"count for {code} must be 0-9")
+            if n == 0:
+                continue
+            prev = old.get(code)
+            ev = prev["evidence"] if prev and prev["count"] == n else "user (collection editor)"
+            name = prev["name"] if prev else names[code]["name"]  # keep hand-written names
+            new.append({"code": code, "kind": kind, "count": n, "name": name, "evidence": ev})
+    if {r["code"]: r for r in new} != old:
+        con.execute("DELETE FROM products")
+        con.executemany("INSERT INTO products (code, kind, count, name, evidence) VALUES (:code, :kind, :count, :name, :evidence)", new)
+        db.log(con, "products", before=list(old.values()), after=new)
+    return len(new)
+
+
+def write_singles(con, table):
+    """table: {title: copies added by hand (negative: lost/traded)}; replaces the singles table."""
+    titles = set(nrdb.latest())
+    old = {r["title"]: r for r in db.rows(con, "SELECT * FROM singles")}
+    new = []
+    for t, n in sorted(table.items()):
+        if t not in titles:
+            raise ValueError(f"no card titled {t!r}")
+        n = int(n)
+        if not -9 <= n <= 9:
+            raise ValueError(f"copies for {t} must be -9 to 9")
+        if n:
+            prev = old.get(t)
+            same = prev and prev["copies"] == n
+            new.append({"title": t, "copies": n, "note": prev["note"] if same else "user (collection editor)",
+                        "updated_at": prev["updated_at"] if same else db.now()})
+    if {r["title"]: r for r in new} != old:
+        con.execute("DELETE FROM singles")
+        con.executemany("INSERT INTO singles (title, copies, note, updated_at) VALUES (:title, :copies, :note, :updated_at)", new)
+        db.log(con, "singles", before=list(old.values()), after=new)
+
+
+def product_checks(con):
+    """code -> {to_check, missing}: an owned product's cards the photos didn't fully show that you haven't
+    checked, and copies you've said you don't have."""
+    seen, checks, out = owned.seen_by_product(con), owned.set_checks(con), {}
+    for code, _, got in owned.product_cards(con):
+        chk = {t: checks[code, t]["owned"] for t in got if (code, t) in checks}
+        out[code] = {"to_check": sum(1 for t, q in got.items() if t not in chk and seen.get((code, t), 0) < q),
+                     "missing": sum(max(0, got[t] - n) for t, n in chk.items())}
+    return out
+
+
+def set_cards(code):
+    """An owned product's cards: copies it gives, pockets the photos show for it, and the hand checks."""
+    lat = nrdb.latest()
+    with reading() as con:
+        prods = owned.product_cards(con)
+        got = next((g for c, _, g in prods if c == code), None)
+        if got is None:
+            raise NotFound(f"{code!r} isn't an owned set; save it as owned first")
+        seen, checks = owned.seen_by_product(con, prods=prods), owned.set_checks(con)
+    out = []
+    for t, q in got.items():
+        c, chk = lat.get(t, {}), checks.get((code, t)) or {}
+        out.append({"title": t, "copies": q, "seen": seen.get((code, t), 0), "owned": chk.get("owned"),
+                    "note": chk.get("note", ""), "side": c.get("side_code", ""),
+                    "faction": c.get("faction_code", ""), "type": c.get("type_code", "")})
+    return {"code": code, "cards": sorted(out, key=lambda r: (r["seen"] >= r["copies"], r["title"]))}
+
+
+def write_checks(con, table):
+    """table: {code: {title: [owned, note?]}} for owned products: how many of that product's copies you have.
+    owned null removes the check (back to assuming the set is complete)."""
+    got = {code: g for code, _, g in owned.product_cards(con)}
+    old = owned.set_checks(con)
+    before, after = [], []
+    for code, rows in table.items():
+        if code not in got:
+            raise ValueError(f"{code!r} isn't an owned set")
+        for t, pair in rows.items():
+            if t not in got[code]:
+                raise ValueError(f"{t!r} isn't in {code}")
+            n = None if pair[0] is None else int(pair[0])
+            if n is not None and not 0 <= n <= got[code][t]:
+                raise ValueError(f"{t} in {code}: you can own 0 to {got[code][t]}")
+            prev = old.get((code, t))
+            note = str(pair[1]).strip()[:200] if len(pair) > 1 else (prev["note"] if prev else "")
+            if (prev["owned"], prev["note"]) == (n, note) if prev else n is None:
+                continue
+            before.append(prev)
+            if n is None:
+                con.execute("DELETE FROM set_checks WHERE code = ? AND title = ?", (code, t))
+            else:
+                con.execute("INSERT INTO set_checks (code, title, owned, note, updated_at) VALUES (?, ?, ?, ?, ?) "
+                            "ON CONFLICT (code, title) DO UPDATE SET owned = excluded.owned, note = excluded.note, "
+                            "updated_at = excluded.updated_at", (code, t, n, note, db.now()))
+            after.append({"code": code, "title": t, "owned": n, "note": note})
+    if after:
+        db.log(con, "set-checks", before=before, after=after)
+    return len(after)
+
+
+def cards_catalogue():
+    """Every card title, for the Singles view: latest printing's details plus owned copies now."""
+    packs = {p["code"]: p["name"] for p in nrdb.packs()}
+    with reading() as con:
+        cp = owned.card_pool(con)
+    return [{"title": t, "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"],
+             "pack": packs.get(c["pack_code"], c["pack_code"]),
+             "owned": cp[t]["copies"] if t in cp else 0,
+             "sources": cp[t]["sources"] if t in cp else "",
+             "parts": cp[t]["parts"] if t in cp else [],
+             "seen": cp[t]["pockets_seen"] if t in cp else 0}
+            for t, c in sorted(nrdb.latest().items())]
+
+
+def assembled_ids():
+    with reading() as con:
+        return [r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
+
+
+def set_assembled(body):
+    """{"id": deck, "on": bool} marks or releases one deck; {"import": [ids]} adds a browser's old list."""
+    if not ("import" in body and isinstance(body["import"], list) or "id" in body and "on" in body):
+        raise ValueError('send {"id": deck, "on": true or false}, or {"import": [deck ids]}')
+    with writing() as con:
+        if "import" in body:
+            ids = [int(i) for i in body["import"]]
+            have = {r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled")}
+            add = [i for i in ids if i not in have]
+            con.executemany("INSERT INTO assembled VALUES (?, ?)", [(i, db.now()) for i in add])
+            if add:
+                db.log(con, "assembled-import", added=add)
+        else:
+            i, on = int(body["id"]), bool(body["on"])
+            if on:
+                if con.execute("INSERT OR IGNORE INTO assembled VALUES (?, ?)", (i, db.now())).rowcount:
+                    db.log(con, "assemble", deck=i)
+            elif con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,)).rowcount:
+                db.log(con, "release", deck=i)
+    return assembled_ids()
+
+
+def deck_data(force=False):
+    """The deck browser's data (decks.py) for the database and nrdb as they are now. The last build is kept while
+    nothing has changed: every write adds a row to changes, and decks.signature() follows refresh.sh."""
+    global DECK_DATA
+    with DECKS_LOCK, reading() as con:
+        con.execute("BEGIN")  # one snapshot: the build sees the database as of the change in its key
+        key = (con.execute("SELECT COALESCE(MAX(id), 0) FROM changes").fetchone()[0], decks.signature())
+        if force or DECK_DATA.get("key") != key:
+            t0 = time.time()
+            r = decks.build(con)
+            tag = hashlib.sha1(r["js"]).hexdigest()[:20]  # of the content: a write that changes nothing here still gets a 304
+            DECK_DATA = {"key": key, "js": r["js"], "gz": gzip.compress(r["js"], compresslevel=6, mtime=0),
+                         "etag": f'"{tag}"', "etag_gz": f'"{tag}-gz"', "summary": decks.summary(r)}
+            sys.stderr.write(f"deck data built in {time.time() - t0:.2f}s: {DECK_DATA['summary']}\n")
+            fetch_images(c["code"] for c in r["cards"].values())
+        return DECK_DATA
+
+
+def fetch_images(codes):
+    """Cards the deck browser shows that have no image yet: fetched quietly in the background."""
+    global FETCHING
+    if FETCHING and FETCHING.poll() is None:
+        return  # still fetching: the next rebuild after it ends picks up whatever it couldn't get
+    img = paths.IMAGES
+    missing = sorted(c for c in set(codes) if not ((img / f"{c}.jpg").exists() and (img / f"{c}.jpg").stat().st_size))
+    if missing:
+        FETCHING = subprocess.Popen([sys.executable, "-I", str(paths.CODE / "fetch_images.py"), *missing], cwd=paths.CODE,
+                                    env={**os.environ, **paths.env(), **netrunnerdb.env()}, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+
+
+def rebuild(force=False):
+    """After a write: the deck data now rather than at the next page load, for the counts in save messages."""
+    return deck_data(force)["summary"]

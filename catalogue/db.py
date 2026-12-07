@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Netdecker's collection database: everything you own or decided, in one SQLite file.
+
+Usage:
+  db.py create                create an empty database, if there isn't one (the server also does, on first use)
+  db.py import-batch <slug>   load runs/<slug>/<slug>-pockets.json (an OCR run's output) as that batch's pockets and
+                              cards
+  db.py report                pockets, titles and cards owned
+  db.py snapshot              write the backup snapshot now
+  db.py export <dir>          write every table as CSV, for reading or diffing
+
+Where: paths.DB ($NETDECKER_DB, else catalogue/netdecker.db). The container sets /data/collection/netdecker.db.
+
+In the database (the state you own):
+  products     sets and pre-built decks owned: code, kind, count, name, evidence
+  batches      photo batches: slug (runs/<slug>), name (Photos/<name>), side, the hints its prompt was filled in with
+               (factions, sets, note: see ocr.py), when read, when photos were removed
+  batch_photos each batch photo's grid of pockets (from pockets.py), and its frame if moved by hand
+  pockets      what each pocket holds: per batch, photo and place (r1c1), what the reading decided (read_*), what
+               each read said, and what it holds now (title, printing): the reading's, or a hand fix (fixed = 1),
+               which a new reading keeps
+  batch_cards  what each batch's photos showed: pockets per title, counted from its pockets (a voted or fixed
+               pocket with a title)
+  corrections  hand fixes to a batch's reading: signed pocket change per title. review: set when the batch was read
+               again and its photos now show more (or, for a negative fix, fewer) of that title, so the fix may count
+               them twice; cleared when the fix is changed or kept
+  singles      copies added by hand (random buys) or taken off (lost, traded)
+  set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
+  assembled    decks you've built from your cards (their cards are in use)
+  settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults)
+  changes      every write: when, what, and the rows before and after (an API key shows only as "(set)")
+Kept as files: the NetrunnerDB cache (nrdb/), raw OCR runs (runs/), photos, card images.
+
+Backups: a file copy of a live SQLite database can catch it mid-write. After every write the app
+saves <db>-snapshot.db (SQLite's backup API, then an atomic rename) and <db>-dump.sql (plain SQL,
+diffable): back up those, not the live file. And backups/<db>-<day>.db: the collection as it was at the end of each
+of the last 14 days that had changes (keep_day), for when a mistake has already reached the snapshot. To restore:
+stop the app, copy the snapshot (or a day's copy) over netdecker.db, delete netdecker.db-wal and netdecker.db-shm,
+start the app.
+"""
+import csv, json, os, shutil, sqlite3, sys, threading, time
+from datetime import date
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
+import paths  # noqa: E402
+from paths import DB  # noqa: E402
+SCHEMA_VERSION = 3  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review
+DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
+_ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS products (
+  code TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('pack', 'prebuilt')),
+  count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 9),
+  name TEXT NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS batches (
+  slug TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  side TEXT NOT NULL DEFAULT '' CHECK (side IN ('', 'corp', 'runner')),
+  imported_at TEXT,
+  hints TEXT NOT NULL DEFAULT '{}',
+  photos_removed TEXT);
+CREATE TABLE IF NOT EXISTS batch_cards (
+  batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  pockets INTEGER NOT NULL,
+  check_note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (batch, title));
+CREATE TABLE IF NOT EXISTS corrections (
+  id INTEGER PRIMARY KEY,
+  batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  change INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  review TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS singles (
+  title TEXT PRIMARY KEY,
+  copies INTEGER NOT NULL CHECK (copies BETWEEN -9 AND 9 AND copies != 0),
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS set_checks (
+  code TEXT NOT NULL,
+  title TEXT NOT NULL,
+  owned INTEGER NOT NULL CHECK (owned >= 0),
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (code, title));
+CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS batch_photos (
+  batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
+  photo TEXT NOT NULL,
+  rows INTEGER,
+  cols INTEGER,
+  how TEXT NOT NULL DEFAULT '',
+  frame TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (batch, photo));
+CREATE TABLE IF NOT EXISTS pockets (
+  batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
+  photo TEXT NOT NULL,
+  pos TEXT NOT NULL,
+  box TEXT NOT NULL DEFAULT '',
+  read_state TEXT NOT NULL CHECK (read_state IN ('voted', 'review', 'empty')),
+  read_title TEXT NOT NULL DEFAULT '',
+  read_printing TEXT NOT NULL DEFAULT '',
+  flag TEXT NOT NULL DEFAULT '',
+  reads TEXT NOT NULL DEFAULT '[]',
+  fixed INTEGER NOT NULL DEFAULT 0 CHECK (fixed IN (0, 1)),
+  title TEXT NOT NULL DEFAULT '',
+  printing TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT,
+  PRIMARY KEY (batch, photo, pos));
+"""
+COUNTED = "title != '' AND (fixed = 1 OR read_state = 'voted')"  # the pockets a batch's counts come from
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def connect(path=None):
+    """A connection to the database (paths.DB unless given), created or brought up to date on first use."""
+    path = Path(path or DB)
+    con = sqlite3.connect(str(path), timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA synchronous = FULL")
+    key = str(path.resolve())
+    if key not in _ready:
+        with _ready_lock:
+            if key not in _ready:
+                con.execute("PRAGMA journal_mode = WAL")  # kept in the file: once is enough
+                con.executescript(SCHEMA)
+                upgrade(con)
+                _ready.add(key)
+    return con
+
+
+def upgrade(con):
+    """Bring a database made by an older version up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds new tables;
+    new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong."""
+    row = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if row and int(row["value"]) > SCHEMA_VERSION:
+        raise RuntimeError(f"the database is from a newer Netdecker (schema {row['value']}; this code knows "
+                           f"{SCHEMA_VERSION}): update the code, or restore a backup made by this version")
+    for table, column, ddl in (("batches", "hints", "hints TEXT NOT NULL DEFAULT '{}'"),
+                               ("corrections", "review", "review TEXT NOT NULL DEFAULT ''")):
+        if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            try:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+            except sqlite3.OperationalError as e:  # another connection got there first
+                if "duplicate column" not in str(e):
+                    raise
+    if not row or int(row["value"]) < SCHEMA_VERSION:
+        con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
+                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (str(SCHEMA_VERSION),))
+        con.commit()
+
+
+def rows(con, sql, *args):
+    return [dict(r) for r in con.execute(sql, args)]
+
+
+def log(con, action, **detail):
+    """Record a write in the changes table (call inside the write's transaction)."""
+    con.execute("INSERT INTO changes (at, action, detail) VALUES (?, ?, ?)",
+                (now(), action, json.dumps(detail, ensure_ascii=False, sort_keys=True)))
+
+
+def snapshot(con):
+    """Consistent copies for backups: <db>-snapshot.db and <db>-dump.sql, each replaced atomically; on the first
+    change of a day, the last snapshot from an earlier day is kept first (keep_day)."""
+    snap, dump = DB.with_name(DB.stem + "-snapshot.db"), DB.with_name(DB.stem + "-dump.sql")
+    keep_day(snap)
+    tmp = snap.with_name(snap.name + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    out = sqlite3.connect(str(tmp))
+    con.backup(out)
+    out.close()
+    os.replace(tmp, snap)
+    tmp = dump.with_name(dump.name + ".tmp")
+    with open(tmp, "w") as fh:
+        for line in con.iterdump():
+            fh.write(line + "\n")
+    os.replace(tmp, dump)
+
+
+def keep_day(snap):
+    """A snapshot from an earlier day is the collection as it was at the end of that day: before it's replaced, keep it
+    as backups/<db>-<that day>.db. The newest DAYS_KEPT are kept: days without changes make no copy, so a quiet
+    month doesn't clear them."""
+    if not snap.exists():
+        return
+    day = date.fromtimestamp(snap.stat().st_mtime)
+    if day >= date.today():
+        return
+    folder = snap.parent / "backups"
+    copy = folder / f"{DB.stem}-{day.isoformat()}.db"
+    if not copy.exists():
+        folder.mkdir(exist_ok=True)
+        tmp = copy.with_name(copy.name + ".tmp")
+        shutil.copy2(snap, tmp)  # the snapshot is a closed, finished file: a plain copy is consistent
+        os.replace(tmp, copy)
+    for old in sorted(folder.glob(f"{DB.stem}-????-??-??.db"))[:-DAYS_KEPT]:
+        old.unlink()
+
+
+def read_csv(path):
+    if not Path(path).exists():
+        return []
+    with open(path, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def import_batch(con, batch_slug, name=None):
+    """Replace a batch's reading with its OCR run's result: its pockets (keeping hand-fixed ones, on photos still in
+    the batch) and the counts from them. Returns (pockets, titles)."""
+    work = paths.RUNS / batch_slug
+    f, pf = work / f"{batch_slug}-collection.csv", work / f"{batch_slug}-pockets.json"
+    if not (f.exists() and pf.exists()):
+        raise ValueError(f"{batch_slug} has no OCR result ({pf.name})")
+    side_f, hints_f = work / "side.txt", work / "hints.json"
+    side = side_f.read_text().strip() if side_f.exists() else ""
+    hints = json.dumps(json.loads(hints_f.read_text()) if hints_f.exists() else {}, sort_keys=True)
+    before = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
+    con.execute("INSERT INTO batches (slug, name, side, hints) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (slug) DO UPDATE SET side = excluded.side, hints = excluded.hints"
+                + (", name = excluded.name" if name else ""), (batch_slug, name or batch_slug, side, hints))
+    run = read_csv(f)
+    checks = {r["title"]: r.get("check") or "" for r in run}
+    kept = dropped = 0
+    photos = json.loads(pf.read_text())["photos"]
+    fixes = rows(con, "SELECT photo, pos, title, printing, note, updated_at FROM pockets WHERE batch = ? AND fixed = 1",
+                 batch_slug)
+    con.execute("DELETE FROM pockets WHERE batch = ?", (batch_slug,))
+    con.execute("DELETE FROM batch_photos WHERE batch = ? AND frame = ''", (batch_slug,))
+    for photo, g in photos.items():
+        con.execute("INSERT INTO batch_photos (batch, photo, rows, cols, how) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (batch, photo) DO UPDATE SET rows = excluded.rows, cols = excluded.cols, "
+                    "how = excluded.how", (batch_slug, photo, g.get("rows"), g.get("cols"), g.get("how") or ""))
+        for x in g["pockets"]:
+            con.execute("INSERT INTO pockets (batch, photo, pos, box, read_state, read_title, read_printing, flag, "
+                        "reads, title, printing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (batch_slug, photo, x["pos"], json.dumps(x["box"]) if x["box"] else "", x["state"],
+                         x["title"], x["printing"], x["flag"], json.dumps(x["reads"], ensure_ascii=False),
+                         x["title"] if x["state"] == "voted" else "", x["printing"]))
+    con.execute("DELETE FROM batch_photos WHERE batch = ? AND photo NOT IN (SELECT DISTINCT photo FROM pockets "
+                "WHERE batch = ?)", (batch_slug, batch_slug))
+    for x in fixes:
+        if x["photo"] not in photos:
+            dropped += 1
+            continue
+        kept += 1
+        con.execute("INSERT INTO pockets (batch, photo, pos, read_state, fixed, title, printing, note, updated_at) "
+                    "VALUES (?, ?, ?, 'empty', 1, ?, ?, ?, ?) ON CONFLICT (batch, photo, pos) DO UPDATE SET "
+                    "fixed = 1, title = excluded.title, printing = excluded.printing, note = excluded.note, "
+                    "updated_at = excluded.updated_at",
+                    (batch_slug, x["photo"], x["pos"], x["title"], x["printing"], x["note"], x["updated_at"]))
+    count_pockets(con, batch_slug, checks)
+    if not kept:  # the counts must be the run's, card for card
+        got = {r["title"]: r["pockets"] for r in con.execute(
+            "SELECT title, pockets FROM batch_cards WHERE batch = ?", (batch_slug,))}
+        want = {r["title"]: int(r["pockets"]) for r in run}
+        if got != want:
+            raise ValueError(f"{batch_slug}: its pockets don't add up to its counts "
+                             f"({sum(got.values())} against {sum(want.values())})")
+    con.execute("UPDATE batches SET imported_at = ? WHERE slug = ?", (now(), batch_slug))
+    after = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
+    flagged = flag_corrections(con, batch_slug, {r["title"]: r["pockets"] for r in before},
+                               {r["title"]: r["pockets"] for r in after})
+    log(con, "import-batch", batch=batch_slug, before=before, after=after,
+        **({"hand_fixes_kept": kept, "hand_fixes_dropped": dropped} if kept or dropped else {}),
+        **({"corrections_to_review": flagged} if flagged else {}))
+    return sum(r["pockets"] for r in after), len(after)
+
+
+def flag_corrections(con, batch_slug, was, now_):
+    """After a new reading: mark the batch's title corrections that may now count twice. A positive fix whose title
+    the photos now show more of (it may have been added because the photos missed it), or a negative one whose title
+    they show fewer of. Not changed by themselves: a fix can also be copies stacked behind the front card.
+    Returns the titles marked."""
+    out = []
+    for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
+                         (batch_slug,)).fetchall():
+        a, b, net = was.get(r["title"], 0), now_.get(r["title"], 0), r["net"]
+        if (net > 0 and b > a) or (net < 0 and b < a):
+            con.execute("UPDATE corrections SET review = ? WHERE batch = ? AND title = ?",
+                        (f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} "
+                         f"was made before that, so it may now count twice.", batch_slug, r["title"]))
+            out.append(r["title"])
+    return out
+
+
+def count_pockets(con, batch_slug, checks=None):
+    """Rebuild a batch's counts (batch_cards) from its pockets. checks: title -> check note; default: keep the
+    notes it has."""
+    if checks is None:
+        checks = {r["title"]: r["check_note"] for r in con.execute(
+            "SELECT title, check_note FROM batch_cards WHERE batch = ?", (batch_slug,))}
+    con.execute("DELETE FROM batch_cards WHERE batch = ?", (batch_slug,))
+    for r in con.execute(f"SELECT title, count(*) AS n FROM pockets WHERE batch = ? AND {COUNTED} GROUP BY title",
+                         (batch_slug,)).fetchall():
+        con.execute("INSERT INTO batch_cards (batch, title, pockets, check_note) VALUES (?, ?, ?, ?)",
+                    (batch_slug, r["title"], r["n"], checks.get(r["title"], "")))
+
+
+def report(con):
+    import pool
+    coll, cp = pool.collection(con), pool.card_pool(con)
+    unseen = [r for r in cp.values() if r["pockets_seen"] == 0]
+    over = [(t, r) for t, r in cp.items() if r["note"]]
+    print(f"collection: {sum(r['pockets'] for r in coll.values())} pockets, {len(coll)} titles, "
+          f"{sum(1 for r in coll.values() if r['check'])} to check")
+    print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards; "
+          f"not seen in binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
+    for t, r in sorted(over):
+        print(f"  more pockets than copies: {t}: {r['pockets_seen']} pockets vs {r['copies']} copies ({r['sources']})")
+
+
+def export(con, out):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    for (table,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"):
+        cur = con.execute(f'SELECT * FROM "{table}"')
+        with open(out / f"{table}.csv", "w", newline="") as fh:
+            w = csv.writer(fh, lineterminator="\n")
+            w.writerow([d[0] for d in cur.description])
+            w.writerows(cur)
+    print(f"exported to {out}")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "create":
+        existed = DB.exists()
+        con = connect()
+        snapshot(con)
+        print(f"{DB}: {'already there' if existed else 'created'}, schema {SCHEMA_VERSION}")
+    elif cmd == "import-batch" and len(sys.argv) == 3:
+        con = connect()
+        with con:
+            p, t = import_batch(con, sys.argv[2])
+        snapshot(con)
+        print(f"{sys.argv[2]}: {p} pockets, {t} titles")
+    elif cmd == "report":
+        report(connect())
+    elif cmd == "snapshot":
+        snapshot(connect())
+    elif cmd == "export" and len(sys.argv) == 3:
+        export(connect(), sys.argv[2])
+    else:
+        sys.exit(__doc__)

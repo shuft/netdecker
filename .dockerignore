@@ -1,0 +1,12 @@
+# Build context is code only. Data arrives through /data mounts.
+*
+!Dockerfile
+!requirements.txt
+!docker/
+!catalogue/*.py
+!catalogue/web/*.py
+!catalogue/*.sh
+!catalogue/*.md
+!catalogue/site/*.html
+!catalogue/site/*.css
+!catalogue/site/*.js

@@ -1,0 +1,5 @@
+# What Netdecker needs beyond Python's standard library, for reading photos: Pillow for JPEG and PNG,
+# pillow-heif for iPhone HEIC photos. Without them the pipeline uses macOS's sips, so a Mac can do without.
+# The container installs these (Dockerfile). For check.sh's extra checks: pip install pyflakes.
+pillow==11.3.0
+pillow-heif==1.1.0

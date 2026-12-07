@@ -1,0 +1,33 @@
+/* Shared by Netdecker's pages: the colours (dark unless light was chosen), the header, the offline notice and the
+   save bar. Each page's own styles follow in <page>.css. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #667085; --line: #e3e6ec; --accent: #2f5bd3;
+  --field: #ffffff; --ok-bg: #e7f6ec; --ok-ink: #1e6b3a; --warn-bg: #fff4e5; --warn-ink: #9a3412; --own: #eef4ff;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1f27; --ink: #e4e7ec; --muted: #98a2b3; --line: #2c333e; --accent: #5b8def;
+  --field: #12151b; --ok-bg: #173324; --ok-ink: #8fdcaa; --warn-bg: #3a2614; --warn-ink: #f5b27a; --own: #1f2a3d;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* the hidden attribute wins over a page's display rules */
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+header { padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 16px; }
+header h1 { font-size: 18px; margin: 0; }
+header nav a { color: var(--muted); text-decoration: none; margin-right: 12px; }
+header nav a:hover { color: var(--ink); }
+header nav a.on { color: var(--ink); font-weight: 600; }
+header .count { color: var(--muted); }
+header .setlink { margin-left: auto; color: var(--muted); text-decoration: none; }
+header .setlink:hover { color: var(--ink); }
+.theme { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 4px 10px; font: inherit; cursor: pointer; }
+code { background: var(--bg); padding: 2px 6px; border-radius: 4px; }
+.offline { max-width: 640px; margin: 60px auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 20px; display: flex; align-items: center; gap: 12px; }
+.bar .msg { flex: 1; color: var(--muted); }
+.bar .msg.ok { color: var(--ok-ink); }
+.bar .msg.err { color: var(--warn-ink); white-space: pre-wrap; }
+.bar button { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
+.bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bar button:disabled { opacity: .5; cursor: default; }

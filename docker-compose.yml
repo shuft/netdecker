@@ -1,0 +1,19 @@
+# Netdecker with Docker Compose: `docker compose up -d`, then open http://localhost:8080/
+# Everything it keeps is in ./data: back that folder up.
+services:
+  netdecker:
+    image: ghcr.io/shuft/netdecker:latest
+    container_name: netdecker
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      # The names you'll open Netdecker by from other devices, besides localhost: this computer's name or address
+      # on your network, comma-separated. Any other name gets "This server doesn't answer to …".
+      ALLOWED_HOSTS: "netdecker.local,192.0.2.10"
+    volumes:
+      - ./data:/data
+    # Lets Netdecker reach an AI server running on this computer (Ollama, LM Studio, llama.cpp) as
+    # http://host.docker.internal:<port>/v1 on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

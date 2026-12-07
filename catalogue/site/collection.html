@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Netdecker · My collection</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="collection.css">
+<script src="common.js"></script>
+<script src="collection.js" defer></script>
+</head>
+<body>
+<div class="top">
+<header>
+  <h1>Netdecker</h1>
+  <nav><a href="decks.html">Decks</a><a href="decks.html#wanted">Most wanted</a><a href="collection.html" class="on">My collection</a></nav>
+  <span class="count" id="count"></span>
+  <a class="setlink" href="settings.html">Settings</a>
+  <button class="theme" id="theme"></button>
+</header>
+<nav class="views" id="views" hidden>
+  <a href="#sets" data-view="sets">My sets<span class="dot" id="dirtydot" hidden></span></a>
+  <a href="#singles" data-view="singles">Singles<span class="dot" id="sdirtydot" hidden></span></a>
+  <a href="#add" data-view="add">Add cards</a>
+</nav>
+</div>
+
+<div class="offline" id="offline" hidden>
+  <h2>The collection editor needs its server</h2>
+  <p>It saves to your collection files, so it can't run as a plain file. Open it from the Netdecker
+    server instead.</p>
+  <p>For development on your own computer: <code>python3 catalogue/serve.py</code>, then
+    <a href="http://127.0.0.1:8765/collection.html">http://127.0.0.1:8765/collection.html</a>.</p>
+</div>
+
+<main id="main" hidden>
+  <div id="view-add" hidden>
+    <nav class="subtabs" id="addtabs"><a href="#add" data-sub="new">New import</a><a href="#add/history" data-sub="history">Import history<span class="n" id="hcount"></span></a></nav>
+    <div id="add-new">
+    <div class="drop" id="drop">
+      <div id="pick">
+        <div class="big">⬆</div>
+        <h2>Drop a zip of card photos here</h2>
+        <p>HEIC, JPG or PNG, up to 4 GB. Folders inside the zip are fine; other files are skipped.</p>
+        <div class="actions"><button class="btn primary" id="choose">Choose a zip…</button></div>
+      </div>
+      <div id="chosen" hidden>
+        <div class="file"><span class="big">🗜</span><b id="fname"></b><span class="meta" id="fsize"></span>
+          <button class="btn" id="change">Change</button></div>
+        <div class="form">
+          <label for="zipname">Batch name</label><input type="text" id="zipname" maxlength="61">
+          <span class="hint">Shown in Import history. Letters, numbers, spaces, - and _.</span>
+          <label>Cards are</label>
+          <span class="seg" id="upside"><button data-side="corp">Corp</button><button data-side="runner">Runner</button><button data-side="" class="on">Mixed</button></span>
+          <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with
+            similar-looking cards from the other side.</span>
+          <div class="hfields" id="uphints"></div>
+        </div>
+        <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn" id="uponly">Upload only</button>
+          <button class="btn primary" id="upgo">Upload &amp; process</button></div>
+        <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>
+      </div>
+      <div class="msgline" id="upmsg"></div>
+      <input type="file" id="zip" accept=".zip,application/zip" hidden>
+      <datalist id="setlist"></datalist>
+    </div>
+    <p class="aside">You can also copy photos straight into a new folder inside the <code>Photos</code> folder on the
+      server. The folder then shows up in Import history as a batch.</p>
+    </div>
+    <div id="add-history" hidden>
+      <div class="listhead"><span class="n" id="bcount"></span>
+        <a class="more" href="settings.html#batches">Batch settings →</a></div>
+      <div class="cards" id="batches"></div>
+    </div>
+  </div>
+  <div id="view-singles" hidden>
+    <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
+      traded for one at a time. Cards found in your binder photos are counted already and listed here, so press + only
+      for copies the photos didn't show. Press − below zero for cards you've lost or given away.</p>
+    <section id="mysingles"></section>
+    <div class="toolbar"><input type="search" id="sq" placeholder="Find a card to add, by name"></div>
+    <section id="sresults" hidden></section>
+  </div>
+  <div id="view-batch" hidden>
+    <p class="aside crumb"><a class="back" href="#add/history">← Import history</a></p>
+    <div class="rhead"><h2 id="rtitle"></h2><span class="n" id="rmeta"></span></div>
+    <nav class="subtabs" id="rtabs"><a data-rtab="photos">Photos</a><a data-rtab="cards">Cards</a></nav>
+    <div id="rphotos">
+      <div class="pv">
+        <div class="pstrip" id="pstrip"></div>
+        <div class="pstage"><div class="pframe" id="pframe"></div></div>
+        <aside class="pdrawer" id="pdrawer">
+          <div class="pdhead"><b id="pwhere"></b><span id="pcount"></span></div>
+          <div class="pdnav"><button class="btn" id="pprev">‹ Previous</button><button class="btn" id="pnext">Next ›</button></div>
+          <div class="msgline" id="pmsg" hidden></div>
+          <div id="pdmain">
+            <section class="unplaced" id="punplaced" hidden></section>
+            <section id="pdgrid">
+              <h4>Grid</h4>
+              <p class="hint">If the outlines don't sit on the cards, move them onto the cards.</p>
+              <button class="btn" id="gedit">Adjust grid</button>
+            </section>
+            <section id="pdturn">
+              <h4>Turn the photo</h4>
+              <p class="hint">If the cards are sideways or upside down, turn the photo until they're upright.</p>
+              <div class="gacts"><button class="btn" data-turn="270">↺ Turn left</button><button class="btn" data-turn="90">Turn right ↻</button></div>
+            </section>
+            <section class="plegend">
+              <h4>What the outlines mean</h4>
+              <span><i class="agree"></i>The reads agree</span>
+              <span><i class="check"></i>To check</span>
+              <span><i class="mine"></i>Changed by you</span>
+              <span><i class="empty"></i>Empty sleeve</span>
+              <span><i class="bang">!</i>Read differently when the card was read on its own</span>
+            </section>
+          </div>
+          <div class="gbar" id="gbar" hidden>
+            <h4>Turn the photo</h4>
+            <div class="gacts"><button class="btn" data-turn="270">↺ Turn left</button><button class="btn" data-turn="90">Turn right ↻</button></div>
+            <h4>Adjust the grid</h4>
+            <p class="hint">Drag the round handles onto the outside corners of the cards, or drag inside the grid to move all of it.</p><p class="hint">Each corner handle moves on its own, so the grid can lean, turn or narrow to match a photo taken at an angle.</p>
+            <span class="seg" id="gpages"><button type="button" data-pages="1">One page</button><button type="button" data-pages="2">Two pages side by side</button></span>
+            <div id="gsize"></div>
+            <p class="hint">Count empty sleeves, and cards cut off by the edge of the photo.</p>
+            <button class="btn primary wide" id="gread">Save and read these cards again</button>
+            <p class="hint" id="greadhint"></p>
+            <div class="gacts" id="gacts"><button class="btn" id="gsave">Save</button><button class="btn" id="gcancel">Cancel</button></div>
+            <button class="linkbtn" id="gauto">Back to the automatic grid</button>
+            <div class="msgline" id="gmsg"></div>
+          </div>
+        </aside>
+        <div class="ppanel" id="ppanel" role="dialog" aria-label="Card details" hidden></div>
+      </div>
+      <datalist id="alltitles"></datalist>
+    </div>
+    <div id="rcards">
+    <p class="aside intro">Correct what the app read from this batch's photos. If a card was misread or counted too many times,
+      press − on it, then press + on the right card. To add a card that isn't listed, search for it below. The numbers
+      are how many copies of each card are in this batch.</p>
+    <div class="toolbar">
+      <input type="search" id="bq" placeholder="Find a card in this batch, or one the photos missed">
+      <label><input type="checkbox" id="bfixed"> Changed by you only</label>
+    </div>
+    <section id="bcards"></section>
+    <section id="bother" hidden></section>
+    </div>
+  </div>
+  <div id="view-sets">
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="Filter sets and packs">
+    <label><input type="checkbox" id="ownedOnly"> Owned only</label>
+  </div>
+  <div id="sets"></div>
+  </div>
+</main>
+
+<div class="bar" id="bar" hidden>
+  <span class="msg" id="msg"></span>
+  <button id="discard" disabled>Discard</button>
+  <button class="primary" id="save" disabled>Save &amp; rebuild decks</button>
+</div>
+
+<dialog class="sets" id="setdlg" aria-labelledby="dtitle">
+  <div class="dhead"><h2 id="dtitle"></h2><div class="meta" id="dmeta"></div></div>
+  <div class="dtabs" id="dtabs"></div>
+  <div class="dbody" id="dbody"></div>
+  <div class="dfoot"><span class="msg" id="dmsg"></span>
+    <button class="btn" id="dall" hidden>I have every card listed</button>
+    <button class="btn" id="dclose">Close</button><button class="btn primary" id="dsave" disabled>Save &amp; rebuild decks</button></div>
+</dialog>
+
+<dialog class="sets small" id="hdlg" aria-labelledby="htitle">
+  <div class="dhead"><h2 id="htitle"></h2><div class="meta">What the AI is told about this batch's photos, and which cards it looks for.</div></div>
+  <div class="dbody" id="hbody"></div>
+  <div class="dfoot"><span class="msg" id="hmsg"></span>
+    <button class="btn" id="hcancel">Cancel</button><button class="btn" id="hsave">Save</button><button class="btn primary" id="hrun">Save &amp; process</button></div>
+</dialog>
+
+<div class="bar" id="bbar" hidden>
+  <span class="msg" id="bmsg"></span>
+  <input type="text" id="bnote" maxlength="200" placeholder="Note (optional), e.g. read as Wyrm, really Wotan">
+  <button id="bdiscard" disabled>Discard</button>
+  <button class="primary" id="bsave" disabled>Save &amp; rebuild decks</button>
+</div>
+</body>
+</html>

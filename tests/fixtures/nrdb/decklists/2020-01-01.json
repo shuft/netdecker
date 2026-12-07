@@ -1,0 +1,42 @@
+{
+ "success": true,
+ "data": [
+  {
+   "date_creation": "2020-01-01T00:00:00+00:00",
+   "user_name": "tester",
+   "tournament_badge": false,
+   "id": 101,
+   "uuid": "00000000-0000-0000-0000-000000000101",
+   "name": "Test corp deck",
+   "votes_count": 5,
+   "favorites_count": 2,
+   "description": "A deck made up for the tests.",
+   "cards": {
+    "31050": 1,
+    "30075": 3,
+    "31077": 3,
+    "31081": 3,
+    "04030": 2,
+    "31054": 3
+   }
+  },
+  {
+   "date_creation": "2020-01-01T00:00:00+00:00",
+   "user_name": "tester",
+   "tournament_badge": false,
+   "id": 102,
+   "uuid": "00000000-0000-0000-0000-000000000102",
+   "name": "Test runner deck",
+   "votes_count": 1,
+   "favorites_count": 0,
+   "description": "",
+   "cards": {
+    "25020": 1,
+    "30030": 3,
+    "01013": 2,
+    "31006": 2,
+    "31027": 3
+   }
+  }
+ ]
+}

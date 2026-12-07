@@ -1,0 +1,424 @@
+/* The deck browser: All decks, Assembled and Most wanted, from window.CARDS and window.DECKS (/api/decks.js,
+   worked out from the collection when the page asks). Uses common.js ($, esc, api). */
+if (!window.DECKS) {
+  document.getElementById("offline").hidden = false;
+  document.querySelector(".layout").hidden = true;
+  if (location.protocol !== "file:") document.getElementById("offline").innerHTML =
+    `<h2>The deck data didn't load</h2><p>The server couldn't build it: <a href="/api/decks.js">/api/decks.js</a> says why.</p>`;
+  throw new Error("no deck data");
+}
+const FACTION_NAMES = {
+  anarch: "Anarch", criminal: "Criminal", shaper: "Shaper", adam: "Adam", apex: "Apex", "sunny-lebeau": "Sunny Lebeau",
+  "neutral-runner": "Neutral", "haas-bioroid": "Haas-Bioroid", jinteki: "Jinteki", nbn: "NBN",
+  "weyland-consortium": "Weyland", "neutral-corp": "Neutral",
+};
+const PAGE = 60;
+const state = { freeAsm: localStorage.getItem("wantedFreeAssembled") === "1", side: "runner", miss: 0, factions: new Set(), identity: "", from: "", to: "", minscore: 0, q: "", sort: "score", shown: PAGE };
+const factionOf = (d) => CARDS[d.identity] ? CARDS[d.identity].faction : "";
+
+function sideDecks() { return DECKS.filter((d) => d.side === state.side); }
+const modeOf = () => location.hash === "#wanted" ? "wanted" : location.hash === "#assembled" ? "assembled" : "decks";
+let mode = modeOf();   // decks (All decks), assembled, or wanted (Most wanted)
+// In Most wanted, "Take apart" plans as if the assembled decks' cards were back in the binders.
+const shortOf = (d) => mode === "wanted" && state.freeAsm ? d.shortOwned : d.short;
+const inScope = (d) => mode === "wanted" ? shortOf(d) > 0 : d.short <= state.miss;
+
+// The date pickers only offer days that have decks.
+{
+  const days = DECKS.map((d) => d.date.slice(0, 10)).sort();
+  for (const k of ["from", "to"]) { $(k).min = days[0]; $(k).max = days[days.length - 1]; }
+}
+
+/* ---------- assembled decks: their cards are reserved, other decks are re-checked ---------- */
+const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
+// The server's database is the record; localStorage keeps a copy for when the page has no server.
+let assembled = JSON.parse(localStorage.getItem("assembled") || "[]").filter((id) => DECK_BY_ID.has(id));
+async function syncAssembled() {
+  try {
+    let ids = (await api("/api/assembled")).assembled;
+    const local = JSON.parse(localStorage.getItem("assembled") || "[]");
+    if (!localStorage.getItem("assembledOnServer") && local.length) {   // once per browser: bring its old list over
+      ids = await postAssembled({ import: local });   // refused: tried again on the next visit
+    }
+    localStorage.setItem("assembledOnServer", "1");
+    assembled = ids.filter((id) => DECK_BY_ID.has(id));
+    localStorage.setItem("assembled", JSON.stringify(assembled));
+    recompute(); renderAssembled(); refresh(true);
+  } catch { /* no server: keep the local copy */ }
+}
+const postAssembled = (body) => api("/api/assembled", body).then((j) => j.assembled);   // the server's list after the change
+let avail = {}, usedBy = {};
+const deckCards = (d) => [[d.identity, 1], ...d.cards];
+const isAssembled = (d) => assembled.includes(d.id);
+function availFor(d, t) { // copies of t this deck can use: what's free, plus its own reservation if assembled
+  let a = avail[t] ?? 0;
+  if (isAssembled(d)) for (const [x, q] of deckCards(d)) if (x === t) a += q;
+  return a;
+}
+function recompute() {
+  avail = {}; usedBy = {};
+  for (const [t, c] of Object.entries(CARDS)) avail[t] = c.owned;
+  for (const id of assembled) {
+    const d = DECK_BY_ID.get(id);
+    for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; (usedBy[t] ||= []).push(d.name); }
+  }
+  for (const d of DECKS) {
+    d.short = deckCards(d).reduce((n, [t, q]) => n + Math.max(0, q - Math.max(0, availFor(d, t))), 0);
+    d.shortOwned = deckCards(d).reduce((n, [t, q]) => n + Math.max(0, q - (CARDS[t] ? CARDS[t].owned : 0)), 0);
+  }
+}
+function renderAssembled() {   // the tab's count, and Most wanted's choice (the list itself is the Assembled tab)
+  $("asmcount").textContent = assembled.length || "";
+  renderFree();
+}
+function renderAssembledTab() {
+  const ds = assembled.map((id) => DECK_BY_ID.get(id));
+  $("count").textContent = `${ds.length} assembled deck${ds.length === 1 ? "" : "s"}`;
+  const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
+    .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
+  $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
+      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Its cards become free for other decks">Take apart</button>`)).join("")).join("")
+    : `<div class="empty">No decks assembled yet. When you build a deck for real, open it and press “Mark as assembled”.
+        Its cards are then set aside, and other decks are checked without them.</div>`;
+  $("more").hidden = true;
+}
+function renderFree() {
+  $("freebox").hidden = mode !== "wanted" || !assembled.length;
+  for (const b of $("freeasm").children) b.classList.toggle("on", b.dataset.v === (state.freeAsm ? "1" : "0"));
+  $("freehint").textContent = state.freeAsm
+    ? "Most wanted treats your assembled decks as taken apart, so their cards are free to use."
+    : "Most wanted leaves your assembled decks as they are. Their cards are in use, so it may suggest buying second copies.";
+}
+$("freeasm").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.freeAsm = b.dataset.v === "1";
+  localStorage.setItem("wantedFreeAssembled", state.freeAsm ? "1" : "0");
+  renderFree(); refresh(true);
+});
+function setAssembled(id, on) {
+  assembled = on ? [...new Set([...assembled, id])] : assembled.filter((x) => x !== id);
+  localStorage.setItem("assembled", JSON.stringify(assembled));
+  recompute(); renderAssembled(); refresh(true);
+  postAssembled({ id, on }).catch(() => {});
+}
+
+function buildFactionFilters() {
+  const counts = {};
+  for (const d of sideDecks()) if (inScope(d)) counts[factionOf(d)] = (counts[factionOf(d)] || 0) + 1;
+  const fs = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  $("factions").innerHTML = fs.map((f) => `
+    <label class="row"><input type="checkbox" value="${f}" ${state.factions.has(f) ? "checked" : ""}>
+      <span class="dot" data-f="${esc(f)}"></span>${FACTION_NAMES[f] || f}
+      <span class="fnum">${counts[f]}</span></label>`).join("");
+}
+
+function buildIdentityFilter() {
+  const counts = {};
+  for (const d of sideDecks()) {
+    if (!inScope(d)) continue;
+    if (state.factions.size && !state.factions.has(factionOf(d))) continue;
+    counts[d.identity] = (counts[d.identity] || 0) + 1;
+  }
+  const ids = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  if (state.identity && !counts[state.identity]) state.identity = "";
+  $("identity").innerHTML = `<option value="">All identities</option>` +
+    ids.map((i) => `<option value="${esc(i)}" ${i === state.identity ? "selected" : ""}>${esc(i)} (${counts[i]})</option>`).join("");
+}
+
+function matches(d) { // every sidebar filter except "Can I build it?"
+  const q = state.q.trim().toLowerCase();
+  {
+    if (state.factions.size && !state.factions.has(factionOf(d))) return false;
+    if (state.identity && d.identity !== state.identity) return false;
+    const day = d.date.slice(0, 10);   // ISO YYYY-MM-DD, same format as the date inputs
+    if (state.from && day < state.from) return false;
+    if (state.to && day > state.to) return false;
+    if (d.score < state.minscore) return false;
+    if (q && !d.name.toLowerCase().includes(q) && !d.cards.some(([t]) => t.toLowerCase().includes(q))) return false;
+    return true;
+  }
+}
+function filtered() {
+  const out = sideDecks().filter((d) => d.short <= state.miss && matches(d));
+  const by = { score: (a, b) => b.score - a.score || b.date.localeCompare(a.date),
+               new: (a, b) => b.date.localeCompare(a.date) || b.score - a.score,
+               old: (a, b) => a.date.localeCompare(b.date) || b.score - a.score }[state.sort];
+  return out.sort(by);
+}
+
+function missingCards(d) {
+  return deckCards(d).filter(([t, q]) => q > availFor(d, t))
+    .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in an assembled deck)" : ""}`).join(", ");
+}
+function statusBadge(d) {
+  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${d.short} card${d.short > 1 ? "s" : ""} also in another assembled deck</span>` : "");
+  return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
+}
+
+function deckRow(d, extra = "") {
+  return `
+    <div class="deck" data-id="${d.id}" data-f="${esc(factionOf(d))}">
+      <div>
+        <div class="name">${esc(d.name)}${d.tourney ? '<span class="badge">tournament</span>' : ""}
+          ${statusBadge(d)}${extra}</div>
+        <div class="meta">${esc(d.identity)} · ${d.date} · ${esc(d.user)}${d.dupes ? ` · published ${d.dupes} more time${d.dupes > 1 ? "s" : ""} by others` : ""}</div>
+      </div>
+      <div class="score"><b>${d.score}</b><div class="meta">♥ ${d.favs} · ▲ ${d.votes}</div></div>
+      ${d.short ? `<div class="missing">Missing: ${missingCards(d)}</div>` : ""}
+    </div>`;
+}
+function render() {
+  if (mode === "wanted") return renderWanted();
+  if (mode === "assembled") return renderAssembledTab();
+  const rows = filtered();
+  $("count").textContent = `${rows.length.toLocaleString()} ${state.side} decks`;
+  $("list").innerHTML = rows.length ? rows.slice(0, state.shown).map((d) => deckRow(d)).join("")
+    : `<div class="empty">No decks match these filters.</div>`;
+  $("more").hidden = rows.length <= state.shown;
+}
+
+function refresh(rebuild) {
+  state.shown = mode === "wanted" ? WANT_PAGE : PAGE;
+  if (rebuild) { buildFactionFilters(); buildIdentityFilter(); }
+  render();
+}
+
+function seg(id, key, cast, rebuildAll) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    for (const x of $(id).children) x.classList.toggle("on", x === b);
+    state[key] = cast(b.dataset.v);
+    if (rebuildAll) state.factions.clear();
+    refresh(true);
+  });
+}
+seg("side", "side", String, true);
+seg("miss", "miss", Number, false);
+$("factions").addEventListener("change", (e) => {
+  e.target.checked ? state.factions.add(e.target.value) : state.factions.delete(e.target.value);
+  buildIdentityFilter(); refresh(false);
+});
+$("identity").addEventListener("change", (e) => { state.identity = e.target.value; refresh(false); });
+for (const k of ["from", "to", "minscore", "q", "sort"])
+  $(k).addEventListener("input", (e) => { state[k] = k === "minscore" ? +e.target.value || 0 : e.target.value; refresh(false); });
+$("more").addEventListener("click", () => { state.shown += mode === "wanted" ? WANT_PAGE : PAGE; render(); });
+
+/* ---------- most wanted: which copies to pick up to unlock the most decks ----------
+   Greedy over the near-miss decks the filters allow. Each step takes the one copy that completes the
+   most decks right now; ties (and steps where no single copy completes anything) go to the copy that
+   brings the most decks closer, a deck short n cards counting 1/n. Repeat, with that copy now owned. */
+const WANT_PAGE = 25;
+function wanted(limit) {
+  const ds = sideDecks().filter((d) => shortOf(d) > 0 && matches(d));
+  const have = (d, t) => state.freeAsm ? (CARDS[t] ? CARDS[t].owned : 0) : Math.max(0, availFor(d, t));
+  const rem = ds.map((d) => {
+    const m = new Map();
+    for (const [t, q] of deckCards(d)) { const s = q - have(d, t); if (s > 0) m.set(t, (m.get(t) || 0) + s); }
+    return m;
+  });
+  const left = rem.map((m) => [...m.values()].reduce((a, b) => a + b, 0));
+  const idx = new Map();
+  rem.forEach((m, i) => { for (const t of m.keys()) { if (!idx.has(t)) idx.set(t, []); idx.get(t).push(i); } });
+  const nth = {}, picks = [];
+  while (picks.length < limit) {
+    let best = null, bc = -1, bp = 0;
+    for (const [t, is] of idx) {
+      let c = 0, p = 0;
+      for (const i of is) if (rem[i].has(t)) { if (left[i] === 1) c++; p += 1 / left[i]; }
+      if (p && (c > bc || (c === bc && p > bp))) { best = t; bc = c; bp = p; }
+    }
+    if (!best) break;
+    const unlocked = [];
+    for (const i of idx.get(best)) {
+      if (!rem[i].has(best)) continue;
+      const s = rem[i].get(best) - 1;
+      s ? rem[i].set(best, s) : rem[i].delete(best);
+      if (--left[i] === 0) unlocked.push(ds[i]);
+    }
+    nth[best] = (nth[best] || 0) + 1;
+    picks.push({ t: best, nth: nth[best], unlocked: unlocked.sort((a, b) => b.score - a.score) });
+  }
+  return { picks, near: ds.length };
+}
+const ORD = (n) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
+function renderWanted() {
+  const { picks, near } = wanted(state.shown);
+  const now = sideDecks().filter((d) => shortOf(d) === 0 && matches(d)).length;
+  $("count").textContent = `${near.toLocaleString()} ${state.side} decks you're a few cards short of`;
+  const top = Math.max(1, ...picks.map((p) => p.unlocked.length));
+  let total = 0;
+  putHTML($("list"), picks.length ? `<p class="wsum">You can build <b>${now.toLocaleString()}</b> of these ${state.side} decks now.
+      The cards below are in the best order to get them: each shows how many more decks it would let you build, counting the cards above it as already got.</p>` +
+    picks.map((p, i) => {
+      total += p.unlocked.length;
+      const c = CARDS[p.t] || { faction: "", owned: 0, printed: [] };
+      const copy = c.owned + p.nth - 1 ? `${ORD(c.owned + p.nth)} copy · you own ${c.owned}` : "you own none";
+      const pr = c.printed || [];
+      return `<div class="want" data-i="${i}" data-f="${esc(c.faction)}">
+        <span class="rank">${i + 1}</span>
+        <div><div class="name">${esc(p.t)}</div>
+          <div class="meta">${copy} · ${esc(pr.slice(0, 3).join(", "))}${pr.length > 3 ? ` +${pr.length - 3} more` : ""}</div></div>
+        <div class="gain"><b>+${p.unlocked.length}</b> decks<div class="meta">${(now + total).toLocaleString()} buildable</div>
+          <div class="gbar" data-style="width:${Math.round(100 * p.unlocked.length / top)}%"></div></div>
+      </div>`;
+    }).join("") : `<div class="empty">No decks a few cards short match the filters.</div>`);
+  $("list").onclick = (e) => {
+    const a = e.target.closest("[data-deck]");
+    if (a) { e.preventDefault(); openDeck(+a.dataset.deck); return; }
+    const el = e.target.closest(".want"); if (!el) return;
+    const open = el.querySelector(".unlocks");
+    if (open) { open.remove(); return; }
+    const p = picks[+el.dataset.i], c = CARDS[p.t];
+    const list = p.unlocked.slice(0, 12).map((d) => `<a href="#" data-deck="${d.id}">${esc(d.name)} <span class="meta">· ${esc(d.identity)} · ♥▲ ${d.score}</span></a>`).join("");
+    el.insertAdjacentHTML("beforeend", `<div class="unlocks">${c ? `<img src="${IMG(c)}" alt="">` : "<span></span>"}<div>
+      ${c && c.printed ? `<div class="meta">Printed in ${esc(c.printed.join(", "))}</div>` : ""}
+      ${p.unlocked.length ? `<div class="meta wlead">Completes:</div>${list}${p.unlocked.length > 12 ? `<div class="meta">and ${p.unlocked.length - 12} more</div>` : ""}`
+        : `<div class="meta wnone">Completes nothing on its own yet: it brings several decks one card closer.</div>`}</div></div>`);
+  };
+  $("more").hidden = picks.length < state.shown;
+}
+
+function setMode(m) {
+  mode = m; state.shown = m === "wanted" ? WANT_PAGE : PAGE;
+  for (const a of $("nav").children) a.classList.toggle("on", a.dataset.mode === (mode === "assembled" ? "decks" : mode));
+  for (const a of $("dtabs").children) a.classList.toggle("on", a.dataset.mode === mode);
+  $("dtabs").hidden = mode === "wanted";
+  document.querySelector("aside").hidden = mode === "assembled";   // the filters don't apply to your own decks
+  document.querySelector(".layout").classList.toggle("noside", mode === "assembled");
+  $("missbox").hidden = $("sortbox").hidden = mode === "wanted";
+  renderFree();
+  $("list").onclick = null;
+  document.title = { wanted: "Netdecker · Most wanted", assembled: "Netdecker · Assembled decks" }[mode] || "Netdecker · Decks";
+  refresh(true);
+}
+addEventListener("hashchange", () => setMode(modeOf()));
+
+/* ---------- deck view ---------- */
+const TYPE_ORDER = ["agenda", "asset", "upgrade", "operation", "ice", "event", "hardware", "resource", "program"];
+const TYPE_NAMES = { agenda: "Agendas", asset: "Assets", upgrade: "Upgrades", operation: "Operations", ice: "ICE",
+  event: "Events", hardware: "Hardware", resource: "Resources", program: "Programs" };
+const SYMBOLS = { "[credit]": "¢", "[click]": "⏱", "[subroutine]": "↳", "[recurring-credit]": "¢↻", "[trash]": "🗑",
+  "[mu]": "MU", "[link]": "link", "[interrupt]": "⚡" };
+const BINDER = (b) => b.replace("binder-", "Binder ");
+const IMG = (c) => `img/${c.code}.jpg`;
+
+function cardText(c) {
+  let s = esc(c.text || "");
+  for (const [k, v] of Object.entries(SYMBOLS)) s = s.split(esc(k)).join(v);
+  s = s.replace(/&lt;(\/?)(strong|em|trace|errata)&gt;/g, (m, slash, tag) =>
+    tag === "strong" ? `<${slash}b>` : tag === "em" || tag === "errata" ? `<${slash}i>` : slash ? "" : "Trace ");
+  s = s.replace(/\[([a-z-]+)\]/g, (m, f) => FACTION_NAMES[f] ? FACTION_NAMES[f] : m);
+  const bits = [c.type.toUpperCase() + (c.kw ? ": " + esc(c.kw) : ""),
+    c.cost != null ? `cost ${c.cost}` : "", c.strength != null ? `str ${c.strength}` : "",
+    c.memory_cost != null ? `${c.memory_cost} MU` : "", c.advancement_cost != null ? `adv ${c.advancement_cost}` : "",
+    c.agenda_points != null ? `${c.agenda_points} pts` : "", c.trash_cost != null ? `trash ${c.trash_cost}` : "",
+    c.inf ? `inf ${c.inf}` : ""].filter(Boolean).join(" · ");
+  return `<span class="kw">${bits}</span>\n${s}\n<i>${esc(c.pack)}</i>`;
+}
+
+function influenceUsed(d) {
+  const f = factionOf(d);
+  return d.cards.reduce((n, [t, q]) => n + (CARDS[t] && CARDS[t].faction !== f && !CARDS[t].faction.startsWith("neutral") ? CARDS[t].inf * q : 0), 0);
+}
+
+function where(t, q, d) {
+  const c = CARDS[t];
+  if (!c || c.owned < q) return { key: "zz-short", label: `${q - (c ? c.owned : 0)} missing`, short: true };
+  if (availFor(d, t) < q) return { key: "zz-short", short: true,
+    label: `in use: ${[...new Set((usedBy[t] || []).filter((n) => n !== d.name))].join(", ")}` };
+  if (c.binders) {
+    const first = c.binders.split(" ")[0].split(":")[0];
+    return { key: first, label: c.binders.split(" ").map((x) => BINDER(x.split(":")[0])).join(", ") };
+  }
+  if (c.confirmed >= q) return { key: "zx-confirmed", label: "owned, not in binders" };   // you checked enough copies in My sets
+  return { key: "zy-unseen", label: "not in binder photos (in a pre-made deck?)" };
+}
+
+function line(t, q, d, showWhere) {
+  const c = CARDS[t] || { faction: "", inf: 0, owned: 0 };
+  const off = c.faction !== factionOf(d) && !String(c.faction).startsWith("neutral") ? c.inf * q : 0;
+  const w = where(t, q, d);
+  return `<div class="line${w.short ? " short" : ""}" data-t="${esc(t)}">
+    <span class="q">${q}×</span>
+    <span>${esc(t)}${off ? `<span class="pips">${"●".repeat(Math.min(off, 15))}</span>` : ""}</span>
+    <span class="where">${w.short || showWhere !== "owned" ? esc(w.label) : `own ${c.owned}`}</span></div>`;
+}
+
+function cardsTab(d) {
+  const groups = {};
+  for (const [t, q] of d.cards) (groups[CARDS[t] ? CARDS[t].type : "other"] ||= []).push([t, q]);
+  return TYPE_ORDER.concat(Object.keys(groups).filter((k) => !TYPE_ORDER.includes(k)))
+    .filter((k) => groups[k]).map((k) => `<div class="group"><h3>${TYPE_NAMES[k] || k} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
+      ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "where")).join("")}</div>`).join("");
+}
+
+function pullTab(d) {
+  const groups = {};
+  for (const [t, q] of d.cards) (groups[where(t, q, d).key] ||= []).push([t, q]);
+  const label = (k) => k === "zx-confirmed" ? "Owned, not in binders: you checked them in My sets"
+    : k === "zy-unseen" ? "Not in binder photos: probably in a pre-made deck" : k === "zz-short" ? "Missing, or in an assembled deck" : BINDER(k);
+  return Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
+    ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "owned")).join("")}</div>`).join("");
+}
+
+function openDeck(id, tab = "cards") {
+  const d = DECKS.find((x) => x.id === id); if (!d) return;
+  const idc = CARDS[d.identity] || {};
+  const total = d.cards.reduce((n, [, q]) => n + q, 0);
+  const pts = d.cards.reduce((n, [t, q]) => n + ((CARDS[t] && CARDS[t].agenda_points) || 0) * q, 0);
+  $("drawer").innerHTML = `
+    <header>
+      <button class="close" id="close" title="Close (Esc)">×</button>
+      <h2>${esc(d.name)}</h2>
+      <div class="meta">${esc(d.identity)} · ${d.date} · ${esc(d.user)} · ♥ ${d.favs} ▲ ${d.votes}</div>
+      <div class="stats">
+        <span><b>${total}</b> cards (min ${idc.minimum_deck_size ?? "?"})</span>
+        <span><b>${influenceUsed(d)}</b> / ${idc.influence_limit ?? "?"} influence</span>
+        ${d.side === "corp" ? `<span><b>${pts}</b> agenda points</span>` : ""}
+        ${statusBadge(d)}
+        <button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Assembled ✓ (click to take apart)" : "Mark as assembled"}</button>
+        <a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>
+      </div>
+      ${availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
+      <div class="tabs" id="tabs">
+        <button data-tab="cards" class="${tab === "cards" ? "on" : ""}">Cards</button>
+        <button data-tab="pull" class="${tab === "pull" ? "on" : ""}">Pull list</button>
+      </div>
+    </header>
+    <div class="body">${tab === "cards" ? cardsTab(d) : pullTab(d)}
+      ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ""}</div>`;
+  $("drawer").hidden = $("shade").hidden = false;
+  $("close").onclick = closeDeck;
+  $("asmbtn").onclick = () => { setAssembled(id, !isAssembled(d)); openDeck(id, tab); };
+  $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) openDeck(id, b.dataset.tab); };
+  $("drawer").querySelector(".body").onclick = (e) => {
+    const l = e.target.closest(".line"); if (!l) return;
+    const open = l.querySelector(".ctext");
+    if (open) { open.remove(); return; }
+    const c = CARDS[l.dataset.t]; if (!c) return;
+    l.insertAdjacentHTML("beforeend", `<div class="ctext"><img src="${IMG(c)}" alt="${esc(l.dataset.t)}"><div>${cardText(c)}</div></div>`);
+  };
+  // hover preview: large image to the left of the drawer, near the pointer
+  const body = $("drawer").querySelector(".body");
+  body.onmouseover = (e) => {
+    const l = e.target.closest(".line"); const c = l && CARDS[l.dataset.t];
+    if (!c) return;
+    const p = $("preview");
+    p.src = IMG(c);
+    p.style.right = ($("drawer").offsetWidth + 16) + "px";
+    p.style.top = Math.max(12, Math.min(e.clientY - 120, innerHeight - 430)) + "px";
+    p.hidden = false;
+  };
+  body.onmouseleave = () => { $("preview").hidden = true; };
+}
+function closeDeck() { $("drawer").hidden = $("shade").hidden = $("preview").hidden = true; }
+$("list").addEventListener("click", (e) => {   // All decks and Assembled
+  const rel = e.target.closest("[data-release]");
+  if (rel) { setAssembled(+rel.dataset.release, false); return; }
+  const el = e.target.closest(".deck"); if (el) openDeck(+el.dataset.id);
+});
+$("shade").addEventListener("click", closeDeck);
+recompute(); renderAssembled(); syncAssembled();
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDeck(); });
+
+setMode(mode);
