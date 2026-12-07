@@ -111,7 +111,7 @@ function okeyHint() {
 function omsg(text, cls) { $("omsg").className = "msg" + (cls ? " " + cls : ""); $("omsg").textContent = text; }
 
 async function load() {
-  const [settings, b] = await Promise.all([api("/api/settings"), api("/api/batches")]);
+  const [settings, b] = await Promise.all([api("api/settings"), api("api/batches")]);
   OSET = settings;
   const batches = b.batches;
   $("o_thinking_style").innerHTML = OSET.styles.map((s) => `<option value="${s}">${esc(STYLE_NAMES[s] || s)}</option>`).join("");
@@ -142,7 +142,7 @@ $("osave").onclick = async () => {
   $("osave").disabled = true; omsg("Saving…");
   const reading = aidirty(), cards = ndirty();
   try {
-    const j = await api("/api/settings", oform());
+    const j = await api("api/settings", oform());
     OSET = j; okeyClear = false; $("o_api_key").value = ""; ofill(OSET.settings, OSET.prompt); nfill(OSET.nrdb.settings); okeyHint(); odirty();
     nstatus(OSET.nrdb.status);
     if (j.moved) sload();
@@ -156,7 +156,7 @@ $("osave").onclick = async () => {
 $("o_list").onclick = async () => {
   $("o_list").disabled = true; $("o_modelhint").textContent = "Asking the AI server…";
   try {
-    const j = await api("/api/settings/models", oform());
+    const j = await api("api/settings/models", oform());
     const all = j.models, yes = all.filter((m) => m.vision === true), unsure = all.filter((m) => m.vision === null),
       no = all.filter((m) => m.vision === false);
     const shown = yes.length || unsure.length ? [...yes, ...unsure] : all;
@@ -175,7 +175,7 @@ $("otest").onclick = async () => {
   $("otest").disabled = true; $("ores").hidden = false;
   $("ores").innerHTML = `<p class="muted">Reading a photo of ${esc(batch)}… This can take a few minutes if the server has to load the model first.</p>`;
   try {
-    const j = await api("/api/settings/test", { ...oform(), batch });
+    const j = await api("api/settings/test", { ...oform(), batch });
     $("ores").innerHTML = `<p><b>${esc(j.photo)}</b> · read in ${j.seconds} s${j.tokens ? ` · ${j.tokens.toLocaleString()} tokens` : ""} · effort ${esc(j.effort)}</p>
       ${j.parsed ? `<p>Recognised ${j.matched.length}: ${esc(j.matched.join(", ") || "none")}</p>
         ${j.unmatched.length ? `<p class="muted">Read but not recognised as a card: ${esc(j.unmatched.join(" · "))}</p>` : ""}`
@@ -206,7 +206,7 @@ $("o_reset").onclick = () => { $("o_prompt").value = OSET.default_prompt; ptoken
 $("o_preview").onclick = async () => {
   $("o_preview").disabled = true;
   try {
-    $("o_pout").textContent = (await api("/api/settings/preview", { prompt: $("o_prompt").value, batch: $("o_pbatch").value })).prompt;
+    $("o_pout").textContent = (await api("api/settings/preview", { prompt: $("o_prompt").value, batch: $("o_pbatch").value })).prompt;
   } catch (err) { $("o_pout").textContent = err.message; }
   finally { $("o_pout").hidden = false; $("o_preview").disabled = false; }
 };
@@ -232,14 +232,14 @@ function nstatus(st) {   // what NetrunnerDB data is here, and the refresh's pro
   if (st.running) NPOLL = setTimeout(npoll, 2000);
 }
 async function npoll() {
-  try { nstatus(await api("/api/nrdb")); }
+  try { nstatus(await api("api/nrdb")); }
   catch { NPOLL = setTimeout(npoll, 5000); }
 }
 $("n_refresh").onclick = async () => {
   if (ndirty()) { omsg("Save your NetrunnerDB changes first: Refresh now uses the saved settings.", "err"); return; }
   $("n_refresh").disabled = true;
   try {
-    nstatus(await api("/api/nrdb/refresh", {}));
+    nstatus(await api("api/nrdb/refresh", {}));
   } catch (err) { omsg(err.message, "err"); $("n_refresh").disabled = false; }
 };
 
@@ -267,7 +267,7 @@ function sdraw() {   // a row per place: a box (empty: the usual place), or the 
 async function sload() {
   if (!SSET) $("s_group").innerHTML = `<h3>Places</h3><p class="snote">Measuring…</p>`;
   try {
-    SSET = await api("/api/storage"); sdraw(); odirty();
+    SSET = await api("api/storage"); sdraw(); odirty();
   } catch (err) { $("s_group").innerHTML = `<h3>Places</h3><p class="snote bad">${esc(err.message)}</p>`; }
 }
 

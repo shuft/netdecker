@@ -108,12 +108,20 @@ class ServerTest(unittest.TestCase):
             for n, line in enumerate(f.read_text().splitlines(), 1):
                 self.assertIsNone(refused.search(line), f"{f.name}:{n}: {line.strip()[:100]}")
 
+    def test_the_pages_work_under_any_path(self):
+        """Every address a page or script asks for is relative (api/…, img/…, decks.html), so Netdecker works behind a
+        reverse proxy that serves it under a path, such as /netdecker/, as well as at the root."""
+        absolute = re.compile(r"""(?:\b(?:src|href|action)=|[("'`])/(?:api|img|[\w-]+\.(?:html|js|css))\b""")
+        for f in sorted((support.CAT / "site").glob("*.html")) + sorted((support.CAT / "site").glob("*.js")):
+            for n, line in enumerate(f.read_text().splitlines(), 1):
+                self.assertIsNone(absolute.search(line), f"{f.name}:{n}: {line.strip()[:100]}")
+
     def test_each_pages_own_files_are_served_fresh(self):
         types = {".css": "text/css", ".js": "text/javascript"}
         for page in sorted((support.CAT / "site").glob("*.html")):
             status, h, html = self.srv.get("/" + page.name)
             self.assertEqual((status, h["Cache-Control"]), (200, "no-store"), page.name)
-            for name in re.findall(r'<(?:script src|link rel="stylesheet" href)="([^"/][^"]*)"', html):  # not /api/
+            for name in re.findall(r'<(?:script src|link rel="stylesheet" href)="(?!api/)([^"]+)"', html):  # not api/
                 status, h, _ = self.srv.get("/" + name)
                 self.assertEqual(status, 200, f"{page.name} loads {name}")
                 self.assertEqual(h["Content-Type"].split(";")[0], types[Path(name).suffix], name)

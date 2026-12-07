@@ -29,7 +29,9 @@ ENV BIND=0.0.0.0 PORT=80 PYTHONUNBUFFERED=1 RUN_AS=netdecker \
     NETDECKER_DB=/data/collection/netdecker.db NETDECKER_RUNS=/data/collection/runs \
     NETDECKER_PHOTOS=/data/photos NETDECKER_NRDB=/data/nrdb NETDECKER_IMAGES=/data/card-images
 EXPOSE 80
-# https when TLS_CERT is set (serve.py serves HTTPS then; it's optional)
+# Asks the address the server listens on (BIND: all of them means 127.0.0.1), by the name localhost, which it always
+# answers to; https when TLS_CERT is set (serve.py serves HTTPS then; it's optional).
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
-  CMD curl -fsSk "http$([ -n "${TLS_CERT:-}" ] && echo s)://127.0.0.1:${PORT:-80}/api/health" >/dev/null || exit 1
+  CMD h=${BIND:-127.0.0.1}; case "$h" in 0.0.0.0|::) h=127.0.0.1;; *:*) h="[$h]";; esac; \
+      curl -fsSk -H 'Host: localhost' "http$([ -n "${TLS_CERT:-}" ] && echo s)://$h:${PORT:-80}/api/health" >/dev/null || exit 1
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker/entrypoint.sh"]

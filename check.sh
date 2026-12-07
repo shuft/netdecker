@@ -41,9 +41,9 @@ import re, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 for page in map(Path, sys.argv[2:]):   # a page's scripts share one global scope: a name declared twice fails here
-    scripts = [(page.parent / src).read_text() if src else inline   # not /api/decks.js: data the server makes
+    scripts = [(page.parent / src).read_text() if src else inline   # not api/decks.js: data the server makes
                for src, inline in re.findall(r"<script(?:[^>]*\bsrc=\"([^\"]+)\")?[^>]*>(.*?)</script>", page.read_text(), re.S)
-               if not src.startswith("/")]
+               if not src.startswith("api/")]
     (out / (page.stem + ".js")).write_text("\n;\n".join(scripts))
 EOF
   for f in "$tmp"/*.js; do node --check "$f" || failed+=("$(basename "$f" .js).html script"); done

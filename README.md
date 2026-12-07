@@ -76,6 +76,25 @@ The API key is only ever sent to the address it was saved with.
 `docker compose pull && docker compose up -d`. Your data isn't touched. What changed is on the
 [Releases](https://github.com/shuft/netdecker/releases) page.
 
+## Behind a reverse proxy
+
+Netdecker works at the root of a name or under a path, such as `/netdecker/`: its pages ask for everything by
+relative addresses. The proxy should strip the path, pass the `Host` header through, and allow big uploads and long
+requests (a test read can take minutes). Add the name people use to `ALLOWED_HOSTS`. With nginx:
+
+```nginx
+location = /netdecker { return 301 /netdecker/; }
+location /netdecker/ {
+    proxy_pass              http://netdecker:80/;
+    proxy_set_header        Host $http_host;
+    client_max_body_size    0;      # zips of photos
+    proxy_request_buffering off;
+    proxy_read_timeout      600s;   # Test read
+}
+```
+
+To take connections only from the proxy, set `BIND` to Netdecker's address on the network it shares with the proxy.
+
 ## Backups
 
 Everything is in the `data` folder: back it up. Inside, `collection/` holds the database
