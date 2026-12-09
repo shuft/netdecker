@@ -7,15 +7,16 @@ its code in cycles.json; the font's other icons (click, credit, the factions) ar
 an SVG of its own, upright, drawn in the text colour (fill="currentColor").
 
 Usage: symbols.py                       download the two files from NetrunnerDB's website (the address of NRDB_API,
-                                        its path left out) and make the symbols from them
+                                        from /api/ on left out) and make the symbols from them
        symbols.py <css> <font> [<out>]  make them from two files already here (into <out>, else paths.SYMBOLS)
-Prints how many it made and the cycles with none. The new symbols replace the old only when all went well: on a
-failure it prints one line, keeps the last ones, and exits 1.
+Prints how many it made and the cycles with none. Each file is replaced whole (written beside it, then moved into
+place), so the server never finds one missing or half written; symbols of cycles that no longer have one go only after
+all the new ones are in. On a failure it prints one line, keeps the last ones, and exits 1.
 
 The symbols are their owners' artwork (Fantasy Flight Games; Null Signal Games, CC BY-ND 4.0): downloaded, not part of
 Netdecker.
 """
-import re, shutil, sys, tempfile, urllib.request
+import os, re, shutil, sys, urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -24,18 +25,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python3 -I
 import nrdb, paths  # noqa: E402
 
 FILES = ("netrunnerfont.css", "fonts/netrunner.svg")  # on NetrunnerDB's website
-ICON = re.compile(r"\.icon-([a-z0-9-]+):{1,2}before\s*\{[^}]*?\bcontent:\s*[\"']\\([0-9a-fA-F]{1,6})\s*[\"']")
+COMMENT = re.compile(r"/\*.*?\*/", re.S)
+RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")  # selectors { declarations }
+SELECTOR = re.compile(r"\.icon-([a-z0-9-]+)\s*::?before\b")
+CONTENT = re.compile(r"(?:^|;)\s*content\s*:\s*([\"'])\\([0-9a-fA-F]{1,6})\s*\1", re.I)  # content: "\e600"
 SHAPE = re.compile(r"^[MmZzLlHhVvCcSsQqTtAa0-9eE.,+\s-]+$")  # a glyph's d: path commands and numbers, nothing else
-NAME = re.compile(r"^[a-z0-9-]+$")  # a cycle code, and so a file name
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
 
 def site(api):
-    """The website, from the API's address: https://netrunnerdb.com/api/2.0/public -> https://netrunnerdb.com"""
+    """The website, from the API's address, everything from /api/ on left out (with no /api/ in it, its host):
+    https://netrunnerdb.com/api/2.0/public -> https://netrunnerdb.com; http://mirror.example/nrdb/api/2.0 ->
+    http://mirror.example/nrdb"""
     u = urlsplit(api)
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError(f"can't tell the website from the API's address {api!r}")
-    return f"{u.scheme}://{u.netloc}"
+    path = u.path + "/"
+    return f"{u.scheme}://{u.netloc}{path[:path.index('/api/')] if '/api/' in path else ''}"
 
 
 def download(base):
@@ -49,8 +55,14 @@ def download(base):
 
 
 def icons(css):
-    """{icon name: the character it draws} from the CSS."""
-    return {name: chr(int(hexcode, 16)) for name, hexcode in ICON.findall(css) if int(hexcode, 16) <= 0x10FFFF}
+    """{icon name: the character it draws} from the CSS: each rule whose selectors include .icon-<name>:before and
+    whose declarations include content: "\<hex>" (either quotes, any spacing, among other declarations)."""
+    out = {}
+    for selectors, declarations in RULE.findall(COMMENT.sub("", css)):
+        m = CONTENT.search(declarations.strip())
+        if m and int(m[2], 16) <= 0x10FFFF:
+            out.update((name, chr(int(m[2], 16))) for name in SELECTOR.findall(selectors))
+    return out
 
 
 def font(svg):
@@ -88,38 +100,45 @@ def symbol_svg(width, ascent, descent, d):
             f'fill="currentColor"><path transform="matrix(1 0 0 -1 0 {num(ascent)})" d="{d}"/></svg>\n')
 
 
+def tidy(out):
+    """Clear what an interrupted run left: half-written files in out, and the folders earlier versions of this script
+    wrote into before swapping them in (.symbols-new-*, .symbols-old)."""
+    for d in [*out.parent.glob(f".{out.name}-new-*"), *out.parent.glob(f".{out.name}-old*")]:
+        shutil.rmtree(d, ignore_errors=True)
+    for f in out.glob(".*.tmp") if out.is_dir() else ():
+        f.unlink(missing_ok=True)
+
+
 def split(css, svg, cycle_codes, out):
-    """Write out/<code>.svg for each cycle with an icon in the CSS and a shape in the font: into a new folder, which
-    replaces out only once all are written. Returns (codes written, codes with none). ValueError, leaving out as it
-    was, if the font can't be read or no cycle has a symbol."""
+    """Write out/<code>.svg for each cycle with an icon in the CSS and a shape in the font, each file replaced whole;
+    then delete the symbols of cycles that have none now. Returns (codes written, codes with none). ValueError, leaving
+    out as it was, if the font can't be read or no cycle has a symbol."""
+    out = Path(out)
+    tidy(out)
     named = icons(css)
     ascent, descent, glyphs = font(svg)
     shapes = {}
     for code in cycle_codes:
         width, d = glyphs.get(named.get(code), (0, ""))
-        if NAME.match(code) and width > 0 and d and SHAPE.match(d):
+        if re.fullmatch(nrdb.CYCLE_CODE, code) and width > 0 and d and SHAPE.match(d):
             shapes[code] = symbol_svg(width, ascent, descent, " ".join(d.split()))
     if not shapes:
         raise ValueError("no cycle's symbol is in NetrunnerDB's icon font")
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    new = Path(tempfile.mkdtemp(prefix=f".{out.name}-new-", dir=out.parent))
-    old, moved = out.parent / f".{out.name}-old", False
-    try:
-        for code, text in shapes.items():
-            (new / f"{code}.svg").write_text(text)
-        new.chmod(0o755)  # mkdtemp's folder is the user's alone: the server may run as another
-        shutil.rmtree(old, ignore_errors=True)
-        if out.exists():
-            out.rename(old)
-            moved = True
-        new.rename(out)
-    except BaseException:
-        if moved and not out.exists():
-            old.rename(out)
-        shutil.rmtree(new, ignore_errors=True)
-        raise
-    shutil.rmtree(old, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
+    # fill="currentColor" takes the text colour only where the SVG is part of the page: a page shows a symbol inline
+    # (its markup in the page) or as a CSS mask over a background of the text colour; as an <img> or a CSS background
+    # image it is drawn black.
+    for code, text in shapes.items():
+        tmp = out / f".{code}.svg.tmp"
+        try:
+            tmp.write_text(text)
+            os.replace(tmp, out / f"{code}.svg")  # whole or not at all: never a missing or half-written file
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    for f in out.glob("*.svg"):  # only once every new one is in place
+        if f.stem not in shapes:
+            f.unlink(missing_ok=True)
     return sorted(shapes), sorted(set(cycle_codes) - set(shapes))
 
 

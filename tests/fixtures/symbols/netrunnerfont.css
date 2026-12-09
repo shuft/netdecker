@@ -23,3 +23,6 @@
 .icon-spin:before {
   content: "\e013";
 }
+/* two icons in one rule, single quotes, another declaration first */
+.icon-borealis:before,
+.icon-system-update-2021::before{color:inherit;content :'\e014'}

@@ -11,6 +11,7 @@ if [ ! -s "$NETDECKER_NRDB/cards.json" ]; then
   for f in cards packs prebuilts cycles; do
     curl -fsS "https://netrunnerdb.com/api/2.0/public/$f" -o "$NETDECKER_NRDB/$f.json"
   done
+  python3 -I symbols.py || true  # the set symbols: a failure says so, and Refresh now tries again
 fi
 # The collection database: created empty on first start.
 [ -e "$NETDECKER_DB" ] || python3 -I db.py create

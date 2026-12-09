@@ -18,7 +18,7 @@ VERSION = os.environ.get("NETDECKER_VERSION") or "dev"  # the image sets it from
 USER_AGENT = f"Netdecker/{VERSION}"  # sent to NetrunnerDB with every request
 API = (os.environ.get("NRDB_API") or DEFAULT_API).strip().rstrip("/")
 FILES = ("cards", "packs", "cycles", "prebuilts")
-CODE = re.compile(r"^[a-z0-9-]+$")  # a cycle's code, as its symbol's file is named
+CYCLE_CODE = r"[a-z0-9-]{1,60}"  # a cycle's code, as its set symbol's file is named (symbols.py, serve.py)
 _cache, _lock = {}, threading.Lock()
 
 
@@ -73,7 +73,7 @@ def decklist_files():
 
 def symbol(cycle_code):
     """A cycle's set symbol: paths.SYMBOLS/<code>.svg, if refresh.sh found one; else None."""
-    if not (isinstance(cycle_code, str) and CODE.match(cycle_code)):
+    if not (isinstance(cycle_code, str) and re.fullmatch(CYCLE_CODE, cycle_code)):
         return None
     f = paths.SYMBOLS / f"{cycle_code}.svg"
     return f if f.is_file() else None

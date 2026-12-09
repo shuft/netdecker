@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python3 -I
-import db, paths  # noqa: E402
+import db, nrdb, paths  # noqa: E402
 from web import collection, routes  # noqa: E402
 from web.common import Conflict, NotFound, reading  # noqa: E402
 
@@ -52,7 +52,7 @@ ALLOWED_HOSTS = {host_name(h) for h in ["127.0.0.1", "localhost", "[::1]"] + os.
                  if h.strip()}
 MAX_JSON = 1024**2                # 1 MB: any other request body
 IMG_OK = re.compile(r"^[A-Za-z0-9_-]{1,40}\.jpg$")  # a card image: <code>.jpg
-SYMBOL_OK = re.compile(r"^[a-z0-9-]{1,60}\.svg$")  # a set symbol: <cycle code>.svg
+SYMBOL_OK = re.compile(rf"^{nrdb.CYCLE_CODE}\.svg$")  # a set symbol: <cycle code>.svg
 # The pages load scripts, styles, images and data only from this server, and nothing inline: an injected <script>,
 # handler or style attribute doesn't run. Styles worked out while drawing are set from the scripts (putHTML).
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "

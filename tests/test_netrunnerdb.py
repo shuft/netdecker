@@ -47,12 +47,12 @@ class FakeNRDB(BaseHTTPRequestHandler):
 
     def do_GET(self):
         FakeNRDB.seen.append(self.path)
+        FakeNRDB.agents.add(self.headers.get("User-Agent"))
         name = self.path.removeprefix("/api/")
         if name in ("cards", "packs", "cycles", "prebuilts"):
             time.sleep(0.3)  # long enough to find the refresh still running
             body = (support.FIXTURE / f"{name}.json").read_bytes()
         elif self.path in self.ICONS:
-            FakeNRDB.agents.add(self.headers.get("User-Agent"))
             body = (support.FIXTURE.parent / "symbols" / self.ICONS[self.path]).read_bytes()
             if FakeNRDB.font_broken and self.path.endswith(".svg"):
                 body = body[:200]
@@ -99,7 +99,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(s.ok("POST", "/api/settings", {"settings": {"parallel": "3"}})["nrdb"]["settings"]["nrdb_api"],
                          api)  # the AI save leaves them alone
 
-        FakeNRDB.seen.clear()
+        FakeNRDB.seen.clear(), FakeNRDB.agents.clear()
         self.assertTrue(s.ok("POST", "/api/nrdb/refresh", {})["running"])
         status, _, j = s.post("/api/nrdb/refresh", {})
         self.assertEqual((status, j["error"]), (400, "A NetrunnerDB refresh is already running: wait for it to finish."))
@@ -118,8 +118,8 @@ class RefreshTest(unittest.TestCase):
                                                        + ["/netrunnerfont.css", "/fonts/netrunner.svg"]))
         self.assertTrue((self.folder / "nrdb" / "refresh.log").exists())
         # the set symbols: from the website at the API's address, without its path
-        self.assertIn("set symbols for 3 cycles; none for core2, spin, system-update-2021", log)
-        self.assertEqual((j["symbols"], FakeNRDB.agents), (3, {"Netdecker/dev"}))
+        self.assertIn("set symbols for 4 cycles; none for core2, spin", log)
+        self.assertEqual((j["symbols"], FakeNRDB.agents), (4, {"Netdecker/dev"}))  # every request: card data too
 
         FakeNRDB.font_broken = True  # a broken font: the refresh goes on, and the last symbols are kept
         try:
@@ -130,7 +130,7 @@ class RefreshTest(unittest.TestCase):
         self.assertTrue(j["ok"], log)
         self.assertIn("set symbols: not updated, any from an earlier refresh are kept (the icon font isn't", log)
         self.assertIn("done:", log)
-        self.assertEqual(j["symbols"], 3)
+        self.assertEqual(j["symbols"], 4)
 
     def refreshed(self):
         """Refresh now, and its status once it has finished."""

@@ -14,8 +14,8 @@ The image holds code only. Everything Netdecker keeps is under `/data`, which yo
 | `nrdb/` | NetrunnerDB's card data, set symbols and decklists: downloaded again by a refresh |
 | `card-images/` | card pictures, fetched from NetrunnerDB as they're needed |
 
-On first start on an empty folder, Netdecker fetches NetrunnerDB's card data (a few seconds) and creates an empty
-collection. Decklists come with **Settings, NetrunnerDB, Refresh now**.
+On first start on an empty folder, Netdecker fetches NetrunnerDB's card data and set symbols (a few seconds) and
+creates an empty collection. Decklists come with **Settings, NetrunnerDB, Refresh now**.
 
 ## The user
 
