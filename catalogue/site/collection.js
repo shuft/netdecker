@@ -479,6 +479,7 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
     load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
     CARDLIST = null;
   }
+  if (PH && PH.name === name) PH = null;   // the Review screen reads the batch again: its copies per pocket changed
   return { ok: true, pocket_cards: j.pocket_cards, marked: j.corrections_to_review || [] };   // marked: titles to check
 }
 
@@ -727,7 +728,7 @@ function renderPhotos() {
     + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
       return `<button class="pk ${k.state}${k.state === "voted" && needsCheck(k) ? " flag" : ""}${pSel === k.pos ? " on" : ""}" data-pos="${esc(k.pos)}"
         data-style="left:${x1 * 100}%;top:${y1 * 100}%;width:${(x2 - x1) * 100}%;height:${(y2 - y1) * 100}%"
-        title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${pocketLabel(k)}</button>`; }).join(""));
+        title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${k.counted ? `<span class="ncopies${k.cards ? " own" : ""}">×${k.cards || per}</span>` : ""}${pocketLabel(k)}</button>`; }).join(""));
   $("punplaced").hidden = !loose.length;
   $("punplaced").innerHTML = loose.length ? `<h4>Not placed on the photo</h4><p class="hint">The reads found ${loose.length === 1 ? "this card" : "these cards"} on this photo, but not which pocket ${loose.length === 1 ? "it's" : "they're"} in. Click one to see what was read.</p>` + loose.map((k) =>
     `<button class="btn${pSel === k.pos ? " primary" : ""}" data-pos="${esc(k.pos)}">${esc(k.title || guess(k) || "Not recognised")}</button>`).join("") : "";
