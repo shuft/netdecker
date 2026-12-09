@@ -8,8 +8,9 @@ mkdir -p "$NETDECKER_PHOTOS" "$NETDECKER_IMAGES" "$NETDECKER_NRDB/decklists" "$N
 # First start on empty data: fetch the card database so the app can run at all.
 if [ ! -s "$NETDECKER_NRDB/cards.json" ]; then
   echo "no card database in $NETDECKER_NRDB: fetching it from NetrunnerDB"
+  UA=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import nrdb; print(nrdb.USER_AGENT)' "$PWD")
   for f in cards packs prebuilts cycles; do
-    curl -fsS "https://netrunnerdb.com/api/2.0/public/$f" -o "$NETDECKER_NRDB/$f.json"
+    curl -fsS -A "$UA" "https://netrunnerdb.com/api/2.0/public/$f" -o "$NETDECKER_NRDB/$f.json"
   done
   python3 -I symbols.py || true  # the set symbols: a failure says so, and Refresh now tries again
 fi
