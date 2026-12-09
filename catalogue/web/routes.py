@@ -266,6 +266,17 @@ def process(req):
     return {"ok": True}
 
 
+@route("POST", "/api/batches/([^/]+)/pocket-cards")
+def pocket_cards(req):
+    """{"cards": n}: how many cards each pocket of the batch holds, 1 to 4, before or after it's read. Once read: its
+    cards and corrections too, as /cards gives them."""
+    name = batch_name(req)
+    with LOCK:
+        out, changed = batches.set_pocket_cards(name, req.body.get("cards"))
+        done = rebuilt(changed)
+    return {"ok": True, **out, **(batches.batch_cards(name) if out["processed"] else {"name": name}), **done}
+
+
 @route("POST", "/api/batches/([^/]+)/delete")
 def delete(req):
     body = req.body

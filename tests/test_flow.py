@@ -1,7 +1,7 @@
 """A batch from upload to delete, through the real pipeline (run-binder.sh, ocr.py, validate.py, pockets.py, the
 import), with a fake AI server reading a made-up photo of four cards (support.binder_photo and FakeAI): upload, read,
-the cards in the collection and on the Review screen, a pocket fixed, a title corrected, the photo turned and read
-again, then the batch deleted. Needs Pillow (the container has it; elsewhere, a venv with it)."""
+the cards in the collection and on the Review screen, a pocket fixed, a title corrected, cards per pocket set, the
+photo turned and read again, then the batch deleted. Needs Pillow (the container has it; elsewhere, a venv with it)."""
 import io, time, unittest, zipfile
 from pathlib import Path
 from urllib.parse import quote
@@ -38,7 +38,7 @@ class BatchFlowTest(unittest.TestCase):
         self.fail(f"still reading after {timeout} s: {st['log']}")
 
     def counts(self):
-        """Title -> copies the batch gives (pockets read plus corrections), titles at 0 left out."""
+        """Title -> copies the batch gives (pockets read x cards per pocket, plus corrections), titles at 0 left out."""
         out = {c["title"]: c["read"] + c["change"] for c in self.srv.ok("GET", B + "/cards")["cards"]}
         return {t: n for t, n in out.items() if n}
 
@@ -87,16 +87,27 @@ class BatchFlowTest(unittest.TestCase):
         cards = {c["title"]: c for c in self.srv.ok("GET", "/api/cards")["cards"]}
         self.assertEqual(cards["Hedge Fund"]["owned"], 3)
 
-        # turned a quarter and read again from the start: the same cards, the turn recorded
+        # two cards in each pocket: twice the copies, the correction counted once and marked to check
+        j = self.srv.ok("POST", B + "/pocket-cards", {"cards": 2})
+        self.assertEqual((j["pocket_cards"], j["was"], j["rebuilt"], j["corrections_to_review"]),
+                         (2, 1, True, ["Hedge Fund"]))
+        doubled = {**{t: 2 for t in want}, "Hedge Fund": 2 + 2}
+        self.assertEqual({c["title"]: c["read"] + c["change"] for c in j["cards"]}, doubled)
+        self.assertEqual(self.counts(), doubled)
+        self.assertEqual({c["title"]: c["pockets"] for c in j["cards"]}, want)
+        cards = {c["title"]: c for c in self.srv.ok("GET", "/api/cards")["cards"]}
+        self.assertEqual((cards["Hedge Fund"]["owned"], cards["Ice Wall"]["owned"]), (4, 2))
+
+        # turned a quarter and read again from the start: the same cards, the turn recorded, the cards per pocket kept
         self.srv.ok("POST", B + "/grid", {"photo": "IMG_0001", "turn": 90, "frame": None})
         self.assertTrue(self.wait_for_reading()["processed"])
-        self.assertEqual(self.counts(), {**want, "Hedge Fund": 3})
+        self.assertEqual(self.counts(), doubled)
         rot = (Path(self.srv.env["NETDECKER_RUNS"]) / "flow-test" / "rotations.txt").read_text()
         self.assertIn("IMG_0001 90 manual", rot)
 
         # every write is in the change log
         actions = {c["action"] for c in self.srv.ok("GET", "/api/changes?limit=100")["changes"]}
-        self.assertTrue({"settings", "import-batch", "pocket", "corrections", "turn"} <= actions, actions)
+        self.assertTrue({"settings", "import-batch", "pocket", "corrections", "pocket-cards", "turn"} <= actions, actions)
 
         # deleted, cards and all
         self.assertEqual(self.srv.ok("POST", B + "/delete", {})["rebuilt"], True)
