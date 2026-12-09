@@ -255,7 +255,6 @@ main.wide { max-width: 1480px; }
 .listhead .more { margin-left: auto; color: var(--muted); text-decoration: none; }
 .listhead .more:hover { color: var(--ink); }
 /* What were style attributes in the page (the Content-Security-Policy refuses them). */
-.hgrid .file .big { font-size: 24px; line-height: 1; }
 #fsize { color: var(--muted); }
 #upbar { width: 0; }
 #uptext { color: var(--muted); margin-top: 6px; }
