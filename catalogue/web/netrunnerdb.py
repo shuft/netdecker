@@ -69,13 +69,17 @@ def _when(ts):
 def status():
     """What NetrunnerDB data is here, and how the last refresh went (or how this one is going)."""
     have = {"cards": 0, "updated": "", "fetched": "", "image_template": "", "decklists": 0, "first_day": "",
-            "last_day": ""}
+            "last_day": "", "symbols": 0}
     try:
         doc = nrdb.card_doc()
         have.update(cards=len(doc["data"]), updated=str(doc.get("last_updated") or "")[:10],
                     image_template=str(doc.get("imageUrlTemplate") or ""),
                     fetched=_when((paths.NRDB / "cards.json").stat().st_mtime))
     except (OSError, ValueError, KeyError):
+        pass
+    try:
+        have["symbols"] = sum(1 for _ in paths.SYMBOLS.glob("*.svg"))  # set symbols, a cycle each
+    except OSError:
         pass
     days = [f.stem for f in nrdb.decklist_files()]
     if days:

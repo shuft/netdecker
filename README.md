@@ -143,7 +143,7 @@ and no build step. Python 3.9 or later runs it; reading photos also needs `pip i
 
 ```
 python3 catalogue/db.py create     # an empty collection: catalogue/netdecker.db
-bash catalogue/refresh.sh          # the cards, sets and decklists from NetrunnerDB (needs curl)
+bash catalogue/refresh.sh          # the cards, sets, set symbols and decklists from NetrunnerDB (needs curl)
 python3 catalogue/serve.py         # http://127.0.0.1:8765/
 ```
 
@@ -156,6 +156,9 @@ Netdecker is an unofficial fan project. It isn't affiliated with or endorsed by 
 Games or NetrunnerDB. Card data, decklists and card images come from [NetrunnerDB](https://netrunnerdb.com)'s public
 API; Netrunner and its cards belong to their owners. Thanks to the NetrunnerDB team and everyone who publishes
 decklists there.
+
+The set symbols are downloaded from NetrunnerDB at each refresh, not shipped with Netdecker, and remain their owners':
+Fantasy Flight Games, and Null Signal Games (under [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/)).
 
 ## Licence
 
