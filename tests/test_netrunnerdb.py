@@ -1,5 +1,5 @@
 """NetrunnerDB on the Settings page: its fields checked and saved beside the AI settings (neither save clears the
-other), and Refresh now fetching the card data and recent decklists from the address saved there."""
+other), and Refresh now fetching the card data, set symbols and recent decklists from the address saved there."""
 import json, shutil, tempfile, threading, time, unittest
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,15 +40,22 @@ class SettingsTest(unittest.TestCase):
 
 
 class FakeNRDB(BaseHTTPRequestHandler):
-    """NetrunnerDB's API under /api, from the test card data, with no decklists on any day."""
-    seen = []
+    """NetrunnerDB's API under /api, from the test card data, with no decklists on any day; and its website's icon
+    font at the root, made up (tests/fixtures/symbols), or broken if font_broken."""
+    seen, agents, font_broken = [], set(), False
+    ICONS = {"/netrunnerfont.css": "netrunnerfont.css", "/fonts/netrunner.svg": "netrunner.svg"}
 
     def do_GET(self):
         FakeNRDB.seen.append(self.path)
+        FakeNRDB.agents.add(self.headers.get("User-Agent"))
         name = self.path.removeprefix("/api/")
         if name in ("cards", "packs", "cycles", "prebuilts"):
             time.sleep(0.3)  # long enough to find the refresh still running
             body = (support.FIXTURE / f"{name}.json").read_bytes()
+        elif self.path in self.ICONS:
+            body = (support.FIXTURE.parent / "symbols" / self.ICONS[self.path]).read_bytes()
+            if FakeNRDB.font_broken and self.path.endswith(".svg"):
+                body = body[:200]
         elif name.startswith("decklists/by_date/"):
             body = json.dumps({"success": True, "data": []}).encode()
         else:
@@ -92,7 +99,7 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(s.ok("POST", "/api/settings", {"settings": {"parallel": "3"}})["nrdb"]["settings"]["nrdb_api"],
                          api)  # the AI save leaves them alone
 
-        FakeNRDB.seen.clear()
+        FakeNRDB.seen.clear(), FakeNRDB.agents.clear()
         self.assertTrue(s.ok("POST", "/api/nrdb/refresh", {})["running"])
         status, _, j = s.post("/api/nrdb/refresh", {})
         self.assertEqual((status, j["error"]), (400, "A NetrunnerDB refresh is already running: wait for it to finish."))
@@ -107,8 +114,33 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual((j["cards"], j["decklists"], j["first_day"], j["last_day"]), (36, 3, days[0], days[2]))
         self.assertIn("done:", log)
         self.assertEqual(sorted(FakeNRDB.seen), sorted(["/api/cards", "/api/packs", "/api/prebuilts", "/api/cycles"]
-                                                       + [f"/api/decklists/by_date/{d}" for d in days]))
+                                                       + [f"/api/decklists/by_date/{d}" for d in days]
+                                                       + ["/netrunnerfont.css", "/fonts/netrunner.svg"]))
         self.assertTrue((self.folder / "nrdb" / "refresh.log").exists())
+        # the set symbols: from the website at the API's address, without its path
+        self.assertIn("set symbols for 4 cycles; none for core2, spin", log)
+        self.assertEqual((j["symbols"], FakeNRDB.agents), (4, {"Netdecker/dev"}))  # every request: card data too
+
+        FakeNRDB.font_broken = True  # a broken font: the refresh goes on, and the last symbols are kept
+        try:
+            j = self.refreshed()
+        finally:
+            FakeNRDB.font_broken = False
+        log = "\n".join(j["log"])
+        self.assertTrue(j["ok"], log)
+        self.assertIn("set symbols: not updated, any from an earlier refresh are kept (the icon font isn't", log)
+        self.assertIn("done:", log)
+        self.assertEqual(j["symbols"], 4)
+
+    def refreshed(self):
+        """Refresh now, and its status once it has finished."""
+        self.server.ok("POST", "/api/nrdb/refresh", {})
+        for _ in range(300):
+            j = self.server.ok("GET", "/api/nrdb")
+            if not j["running"]:
+                return j
+            time.sleep(0.1)
+        self.fail("the refresh didn't finish")
 
 
 if __name__ == "__main__":

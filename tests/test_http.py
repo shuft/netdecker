@@ -142,9 +142,9 @@ class ServerTest(unittest.TestCase):
                 self.assertIsNone(refused.search(line), f"{f.name}:{n}: {line.strip()[:100]}")
 
     def test_the_pages_work_under_any_path(self):
-        """Every address a page or script asks for is relative (api/…, img/…, decks.html), so Netdecker works behind a
-        reverse proxy that serves it under a path, such as /netdecker/, as well as at the root."""
-        absolute = re.compile(r"""(?:\b(?:src|href|action)=|[("'`])/(?:api|img|[\w-]+\.(?:html|js|css))\b""")
+        """Every address a page or script asks for is relative (api/…, img/…, symbols/…, decks.html), so Netdecker works
+        behind a reverse proxy that serves it under a path, such as /netdecker/, as well as at the root."""
+        absolute = re.compile(r"""(?:\b(?:src|href|action)=|[("'`])/(?:api|img|symbols|[\w-]+\.(?:html|js|css))\b""")
         for f in sorted((support.CAT / "site").glob("*.html")) + sorted((support.CAT / "site").glob("*.js")):
             for n, line in enumerate(f.read_text().splitlines(), 1):
                 self.assertIsNone(absolute.search(line), f"{f.name}:{n}: {line.strip()[:100]}")
@@ -165,6 +165,20 @@ class ServerTest(unittest.TestCase):
         (img / "01001.jpg").write_bytes(b"\xff\xd8not really a jpeg")
         self.assertEqual(self.srv.get("/img/01001.jpg")[0], 200)
         for path in ("/img/", "/img/..%2Ftest.db", "/img/../test.db", "/img/.hidden.jpg"):
+            self.assertEqual(self.srv.get(path)[0], 404, path)
+
+    def test_set_symbols_cached_as_card_images(self):
+        img = Path(self.srv.env["NETDECKER_IMAGES"])
+        (img / "01002.jpg").write_bytes(b"\xff\xd8not really a jpeg")
+        sym = Path(self.srv.env["NETDECKER_NRDB"]) / "symbols"
+        sym.mkdir(exist_ok=True)
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+        (sym / "core.svg").write_text(svg)
+        status, h, body = self.srv.get("/symbols/core.svg")
+        self.assertEqual((status, h["Content-Type"], body), (200, "image/svg+xml", svg))
+        self.assertEqual(h.get("Cache-Control"), self.srv.get("/img/01002.jpg")[1].get("Cache-Control"))
+        for path in ("/symbols/", "/symbols/Core.svg", "/symbols/..%2Fcards.json", "/symbols/../nrdb/cards.json",
+                     "/symbols/.hidden.svg", "/symbols/core.svg.bak", "/symbols/core.jpg", "/symbols/spin.svg"):
             self.assertEqual(self.srv.get(path)[0], 404, path)
 
     # the saved AI key
