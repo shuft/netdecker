@@ -5,7 +5,7 @@ as saved on the Settings page, in CONFIG (used from the next start); else the re
   NETDECKER_DB      the collection database                                 catalogue/netdecker.db
   NETDECKER_PHOTOS  photo batches, a folder each (uploaded zips unpack here) Photos/, beside catalogue/
   NETDECKER_RUNS    each batch's working files: reads, close-ups, thumbnails catalogue/runs
-  NETDECKER_NRDB    NetrunnerDB's card data and decklists (refresh.sh)      catalogue/nrdb
+  NETDECKER_NRDB    NetrunnerDB's cards, set symbols, decklists (refresh.sh) catalogue/nrdb
   NETDECKER_IMAGES  card images (fetch_images.py)                           catalogue/site/img
   NETDECKER_CONFIG  the file the Settings page saves places in              catalogue/netdecker.json
 The shell scripts take the same places with: eval "$(python3 -I paths.py)"
@@ -53,6 +53,7 @@ def where(key, file=None):
 _file = saved()
 DB, PHOTOS, RUNS, NRDB, IMAGES = (where(k, _file) for k in PLACES)
 DECKLISTS = NRDB / "decklists"
+SYMBOLS = NRDB / "symbols"  # a set symbol per cycle, <cycle code>.svg (symbols.py)
 IN_USE = {"db": DB, "photos": PHOTOS, "runs": RUNS, "nrdb": NRDB, "images": IMAGES}
 
 

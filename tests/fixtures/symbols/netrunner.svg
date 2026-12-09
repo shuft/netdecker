@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" >
+<svg xmlns="http://www.w3.org/2000/svg">
+<metadata>Made up for Netdecker's tests, in the shape of NetrunnerDB's icon font: plain shapes, nothing of theirs.</metadata>
+<defs>
+<font id="test" horiz-adv-x="1000">
+<font-face units-per-em="1000" ascent="900" descent="-100" />
+<missing-glyph horiz-adv-x="1000" />
+<glyph unicode="&#x20;" horiz-adv-x="500" d="" />
+<glyph unicode="&#xe001;" glyph-name="click" d="M100 100h800v800h-800z" />
+<glyph unicode="&#xe010;" glyph-name="core" horiz-adv-x="800" d="M100 0L700 0L400 800z" />
+<glyph unicode="&#xe011;" glyph-name="sc19" d="M100 0h800v200h-800z
+  M400 200h200v600h-200z" />
+<glyph unicode="&#xe012;" glyph-name="system-gateway" horiz-adv-x="1200" d="M100 0h1000v100h-1000zM200 100a400 400 0 0 1 800 0z" />
+</font></defs></svg>

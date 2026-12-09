@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Refresh card data and decklists from NetrunnerDB. The deck browser picks them up on its next load.
+# Refresh card data, set symbols and decklists from NetrunnerDB. The deck browser picks them up on its next load.
 # Usage: catalogue/refresh.sh [days-to-recount]   (default: NRDB_RECOUNT_DAYS, else 60)
 #   Your collection (the database, db.py) is not touched. The Settings page runs this (Refresh now), with its
 #   NetrunnerDB fields as NRDB_API, NRDB_RECOUNT_DAYS and NRDB_IMAGES.
+#   The set symbols (symbols.py) come from NetrunnerDB's website, at NRDB_API's address without its path. If they can't
+#   be had, the last ones are kept and the refresh goes on: the card data matters more.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE"
@@ -19,6 +21,7 @@ for f in cards packs prebuilts cycles; do
   mv "$NRDB/$f.json.new" "$NRDB/$f.json"
 done
 python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); print(len(d['data']), 'cards, updated', d.get('last_updated'))" "$NRDB/cards.json"
+python3 -I symbols.py || true  # it says what went wrong, and keeps the last symbols
 
 echo "== decklists (new days, and the last $RECOUNT_DAYS days re-counted)"
 today=$(date +%F)

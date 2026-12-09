@@ -11,7 +11,7 @@ The image holds code only. Everything Netdecker keeps is under `/data`, which yo
 |---|---|
 | `collection/` | the database (`netdecker.db`), its backups (`netdecker-snapshot.db`, `netdecker-dump.sql`, `backups/`), and the AI's readings of each batch (`runs/`) |
 | `photos/` | your card photos, one folder per batch |
-| `nrdb/` | NetrunnerDB's card data and decklists: downloaded again by a refresh |
+| `nrdb/` | NetrunnerDB's card data, set symbols and decklists: downloaded again by a refresh |
 | `card-images/` | card pictures, fetched from NetrunnerDB as they're needed |
 
 On first start on an empty folder, Netdecker fetches NetrunnerDB's card data (a few seconds) and creates an empty

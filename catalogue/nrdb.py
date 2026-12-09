@@ -4,10 +4,12 @@ cards() packs() cycles() prebuilts()  each file's "data" list
 latest()                               title -> its latest printing (the one whose side, faction and type count)
 image_url(code)                        where a card's image is (NetrunnerDB's own address, or NRDB_IMAGES)
 decklist_files()                       the saved decklists, a file per day
+symbol(cycle_code)                     a cycle's set symbol, an SVG file (symbols.py), or None
+symbol_for_pack(pack_code)             the set symbol of the pack's cycle, or None
 
 The Settings page's NetrunnerDB fields reach the scripts as NRDB_API and NRDB_IMAGES (web/netrunnerdb.py).
 """
-import json, os, threading
+import json, os, re, threading
 
 import paths
 
@@ -16,6 +18,7 @@ VERSION = os.environ.get("NETDECKER_VERSION") or "dev"  # the image sets it from
 USER_AGENT = f"Netdecker/{VERSION}"  # sent to NetrunnerDB with every request
 API = (os.environ.get("NRDB_API") or DEFAULT_API).strip().rstrip("/")
 FILES = ("cards", "packs", "cycles", "prebuilts")
+CODE = re.compile(r"^[a-z0-9-]+$")  # a cycle's code, as its symbol's file is named
 _cache, _lock = {}, threading.Lock()
 
 
@@ -66,6 +69,20 @@ def image_url(code):
 
 def decklist_files():
     return sorted(paths.DECKLISTS.glob("*.json")) if paths.DECKLISTS.is_dir() else []
+
+
+def symbol(cycle_code):
+    """A cycle's set symbol: paths.SYMBOLS/<code>.svg, if refresh.sh found one; else None."""
+    if not (isinstance(cycle_code, str) and CODE.match(cycle_code)):
+        return None
+    f = paths.SYMBOLS / f"{cycle_code}.svg"
+    return f if f.is_file() else None
+
+
+def symbol_for_pack(pack_code):
+    """The set symbol of a pack's cycle (a symbol marks a cycle, not a pack), or None."""
+    cycle = next((p.get("cycle_code") for p in packs() if p.get("code") == pack_code), None)
+    return symbol(cycle) if cycle else None
 
 
 def mtimes():

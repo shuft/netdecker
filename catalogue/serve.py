@@ -4,10 +4,10 @@
 Usage: python3 catalogue/serve.py [port]      (default 8765)
 Then open http://127.0.0.1:8765/collection.html  (decks: /decks.html)
 
-Serves catalogue/site/, the card images, and a small JSON API over the collection database (db.py): the routes
-are in web/routes.py, what they do in web/ by area. This file is the HTTP side: which hosts and origins it
-answers, request limits, errors, caching, and the deck browser's data sent gzipped with an ETag. Every write runs
-in one transaction, is recorded in the database's changes table, and is followed by a backup snapshot.
+Serves catalogue/site/, the card images and set symbols, and a small JSON API over the collection database
+(db.py): the routes are in web/routes.py, what they do in web/ by area. This file is the HTTP side: which hosts and
+origins it answers, request limits, errors, caching, and the deck browser's data sent gzipped with an ETag. Every
+write runs in one transaction, is recorded in the database's changes table, and is followed by a backup snapshot.
 
 Photo batches are read by run-binder.sh with ocr.py, using the endpoint, model and prompt saved in
 the settings dialog (/api/settings), the prompt filled in with each batch's hints.
@@ -52,6 +52,7 @@ ALLOWED_HOSTS = {host_name(h) for h in ["127.0.0.1", "localhost", "[::1]"] + os.
                  if h.strip()}
 MAX_JSON = 1024**2                # 1 MB: any other request body
 IMG_OK = re.compile(r"^[A-Za-z0-9_-]{1,40}\.jpg$")  # a card image: <code>.jpg
+SYMBOL_OK = re.compile(r"^[a-z0-9-]{1,60}\.svg$")  # a set symbol: <cycle code>.svg
 # The pages load scripts, styles, images and data only from this server, and nothing inline: an injected <script>,
 # handler or style attribute doesn't run. Styles worked out while drawing are set from the scripts (putHTML).
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -86,11 +87,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)  # no folder listings
 
     def translate_path(self, path):
-        """/img/<file>: the card images folder (paths.IMAGES), which needn't be in site/. The rest: site/."""
+        """/img/<file>: the card images folder (paths.IMAGES), which needn't be in site/; /symbols/<file>: the set
+        symbols (paths.SYMBOLS), beside NetrunnerDB's data. The rest: site/."""
         p = unquote(urlparse(path).path)
         if p.startswith("/img/"):
             name = p[len("/img/"):]
             return str(paths.IMAGES / name) if IMG_OK.match(name) else str(paths.IMAGES / ".none")
+        if p.startswith("/symbols/"):
+            name = p[len("/symbols/"):]
+            return str(paths.SYMBOLS / name) if SYMBOL_OK.match(name) else str(paths.SYMBOLS / ".none")
         return super().translate_path(path)
 
     def log_message(self, fmt, *args):
