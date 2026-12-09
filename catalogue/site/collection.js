@@ -231,7 +231,7 @@ window.addEventListener("hashchange", showView);
 let polling = null, file = null, upSide = "", confirming = null, B = [];
 let HF = { factions: [], uses: [], own: [], narrow: false };   // what the hint fields need (from /api/batches)
 let upHints = {};          // the upload form's hints
-let editing = null;        // the batch card whose hints are open: {name, side, hints}
+let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
@@ -346,12 +346,14 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
     <span class="hint">Only tick if you're sure: cards from any other faction or set won't be recognised.</span>`;
 }
 function drawUpHints() { $("uphints").innerHTML = hintFields(upHints, upSide, "up"); }
-function drawHintDlg(focus) {   // the batch's Edit pop-up: side, factions, sets, note, filter
+function drawHintDlg(focus) {   // the batch's Edit pop-up: side, cards per pocket, factions, sets, note, filter
   const b = B.find((x) => x.name === editing.name) || {}, other = B.find((x) => x.running);
   $("htitle").textContent = `Edit ${editing.name}`;
   $("hbody").innerHTML = `<div class="hgrid">
     <label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === editing.side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
     <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
+    <label>Cards in each pocket</label><span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === editing.cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
+    <span class="hint">Count each pocket as this many copies of its card.</span>
     ${hintFields(editing.hints, editing.side, "ed")}</div>`;
   $("hrun").textContent = b.processed ? "Save & run again" : "Save & process";
   $("hrun").disabled = !!other; $("hrun").title = other ? `${other.name} is being processed` : "";
@@ -359,7 +361,12 @@ function drawHintDlg(focus) {   // the batch's Edit pop-up: side, factions, sets
 }
 async function hintDlgSave(run) {
   const btns = ["hcancel", "hsave", "hrun"].map($); btns.forEach((x) => { x.disabled = true; });
-  const r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
+  let r = { ok: true };
+  if (editing.cards !== editing.savedCards) {   // cards per pocket first, so a reading started next counts with it
+    r = await savePocketCards(editing.name, editing.cards);
+    if (r.ok) editing.savedCards = editing.cards;
+  }
+  if (r.ok) r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
   btns.forEach((x) => { x.disabled = false; });
   if (!r.ok) { $("hmsg").className = "msg err"; $("hmsg").textContent = r.error; return; }
   editing = null; $("hdlg").close(); loadBatches();
@@ -367,6 +374,11 @@ async function hintDlgSave(run) {
 $("hsave").onclick = () => hintDlgSave(false);
 $("hrun").onclick = () => hintDlgSave(true);
 $("hcancel").onclick = () => $("hdlg").close();
+$("hbody").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-per]"); if (!b || !editing) return;
+  editing.cards = +b.dataset.per;
+  b.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+});
 $("hdlg").addEventListener("close", () => { editing = null; });
 function drawCards(focus) {
   $("batches").innerHTML = B.map((b) => batchCard(b, B.find((x) => x.running) ? B.find((x) => x.running).name : null)).join("");
@@ -402,6 +414,17 @@ hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
 async function saveHints(name, side, hints) {
   try { await api(`api/batches/${encodeURIComponent(name)}/hints`, { side, hints }); return { ok: true }; }
   catch (err) { return { ok: false, error: err.message }; }
+}
+async function savePocketCards(name, cards) {   // once read, the counts change: the page takes the rebuilt collection
+  let j;
+  try { j = await api(`api/batches/${encodeURIComponent(name)}/pocket-cards`, { cards }); }
+  catch (err) { return { ok: false, error: err.message }; }
+  if (j.state) {   // unsaved set and singles changes survive
+    const keep = { ...draft }, skeep = { ...sdraft };
+    load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
+    CARDLIST = null;
+  }
+  return { ok: true };
 }
 
 const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
@@ -475,7 +498,7 @@ $("batches").addEventListener("click", async (e) => {
   const card = btn.closest(".bcard"), name = card.dataset.name, act = btn.dataset.act;
   if (act === "fix") { location.hash = "#batch/" + encodeURIComponent(name); return; }
   if (act === "hints") { const b = B.find((x) => x.name === name);
-    editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})) };
+    editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})), cards: b.pocket_cards || 1, savedCards: b.pocket_cards || 1 };
     $("hmsg").textContent = ""; drawHintDlg(); $("hdlg").showModal(); return; }
   if (act === "delete") { confirming = name; return loadBatches(); }
   if (act === "keep") { confirming = null; return loadBatches(); }
