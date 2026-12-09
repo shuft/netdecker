@@ -237,7 +237,7 @@ let sending = false;       // a zip is on its way to the server, or what follows
 let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
-const nPhotos = (n) => `${n} photo${n === 1 ? "" : "s"}`;
+const nOf = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`, nPhotos = (n) => nOf(n, "photo");
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
 
 function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its name and the rows to fill in
@@ -694,7 +694,9 @@ function renderPhotos() {
   const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
   const counted = all.filter((k) => k.counted).length;
   const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
-  $("rmeta").innerHTML = `${counted} card${counted === 1 ? "" : "s"} on ${photos.length} photo${photos.length === 1 ? "" : "s"} · `
+  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold
+  $("rmeta").innerHTML = (per > 1 ? `${nOf(counted, "pocket")} on ${nPhotos(photos.length)} (${nOf(counted * per, "card")})`
+    : `${nOf(counted, "card")} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];

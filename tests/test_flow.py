@@ -107,7 +107,9 @@ class BatchFlowTest(unittest.TestCase):
         cards = {c["title"]: c for c in self.srv.ok("GET", "/api/cards")["cards"]}
         self.assertEqual((cards["Hedge Fund"]["owned"], cards["Ice Wall"]["owned"]), (4, 2))
         # the Review screen's "Your earlier changes" shows the correction's own note: why it's marked
-        fixes = self.srv.ok("GET", B + "/photos")["corrections"]
+        ph = self.srv.ok("GET", B + "/photos")
+        self.assertEqual(ph["pocket_cards"], 2)  # the Review header: pockets, and the cards they hold
+        fixes = ph["corrections"]
         self.assertEqual(fixes["Hedge Fund"]["change"], 2)
         self.assertRegex(fixes["Hedge Fund"]["review"], r"^Cards per pocket changed from 1 to 2 on \d{4}-\d\d-\d\d\. "
                                                          r"Your change of \+2 was made before that, so it may now count twice\.$")
