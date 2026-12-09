@@ -154,20 +154,22 @@
 </dialog>
 
 <dialog class="sets small" id="hdlg" aria-labelledby="htitle">
-  <div class="dhead"><h2 id="htitle"></h2><div class="meta">How Netdecker reads and counts this batch's photos.</div></div>
+  <div class="dhead"><h2 id="htitle"></h2></div>
   <div class="dbody" id="hbody"></div>
   <div class="dfoot"><span class="msg" id="hmsg"></span>
     <button class="btn" id="hcancel">Cancel</button><button class="btn" id="hsave">Save</button><button class="btn primary" id="hrun">Save &amp; process</button></div>
 </dialog>
 
 <dialog class="sets small" id="updlg" aria-labelledby="uptitle">
-  <div class="dhead"><h2 id="uptitle"></h2><div class="meta">How Netdecker reads and counts this batch's photos.</div></div>
+  <div class="dhead"><div class="dtop"><h2 id="uptitle"></h2><button class="btn" id="change">Change</button></div>
+    <div class="meta" id="fsize"></div></div>
   <div class="dbody">
     <div class="hgrid">
-      <div class="file"><b id="fname"></b><span class="meta" id="fsize"></span>
-        <button class="btn" id="change">Change</button></div>
-      <label for="zipname">Batch name</label><input type="text" id="zipname" maxlength="61">
-      <span class="hint">Shown in Import history. Letters, numbers, spaces, - and _.</span>
+      <span class="label"><label for="zipname">Batch name</label><button type="button" class="tip"
+        popovertarget="tip_up_name" aria-label="About the batch name">?</button></span>
+      <input type="text" id="zipname" maxlength="61">
+      <div popover id="tip_up_name" class="tipbox">The batch name is shown in Import history. Use letters, numbers,
+        spaces, - and _.</div>
       <div class="hfields" id="uphints"></div>
     </div>
     <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>

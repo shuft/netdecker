@@ -59,13 +59,7 @@ header .right a.on { font-weight: 600; }
 .nrdb .ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--muted); }
 .nrdb .bad { color: var(--warn-ink); }
 .nrdb pre { max-height: 220px; overflow: auto; background: var(--bg); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; font-size: 12px; margin: 0; }
-.tip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; padding: 0;
-  border: 1px solid var(--muted); border-radius: 50%; background: none; color: var(--muted); font: 600 10.5px/1 system-ui, sans-serif;
-  cursor: pointer; vertical-align: 1px; }
-.tip:hover, .tip:focus-visible { color: var(--accent); border-color: var(--accent); }
 .ctl .tip { margin-left: 0; }
-.tipbox { position: fixed; inset: auto; margin: 0; max-width: min(320px, calc(100vw - 16px)); padding: 10px 12px; background: var(--panel);
-  color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); font-size: 12.5px; line-height: 1.5; }
 .snote { padding: 14px 18px; margin: 0; color: var(--muted); font-size: 13px; }
 .snote.bad { color: var(--warn-ink); }
 .row .path { padding-top: 7px; font-size: 12.5px; word-break: break-all; }

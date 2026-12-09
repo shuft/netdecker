@@ -241,8 +241,7 @@ function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its
   if (!f) return;
   if (!/\.zip$/i.test(f.name)) { ($("updlg").open ? dlgMsg : upMsg)(`${f.name} isn't a .zip file.`, "err"); return; }
   file = f; upMsg(""); dlgMsg("");
-  $("uptitle").textContent = `Import ${f.name}`;
-  $("fname").textContent = f.name; $("fsize").textContent = fmtSize(f.size);
+  $("uptitle").textContent = `Import ${f.name}`; $("uptitle").title = f.name; $("fsize").textContent = fmtSize(f.size);
   const base = f.name.replace(/\.zip$/i, "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   $("zipname").value = /^[A-Za-z0-9]/.test(base) ? base : `New ${today}`;
   $("uprog").hidden = true;
@@ -257,7 +256,7 @@ function dlgMsg(text, cls) { $("umsg").className = "msg" + (cls ? " " + cls : ""
 function setUploading(on) {
   sending = on;
   for (const id of ["cancel", "uponly", "upgo", "change", "zipname"]) $(id).disabled = on;
-  $("uphints").querySelectorAll("input, button").forEach((x) => { x.disabled = on; });
+  $("uphints").querySelectorAll("input, button:not(.tip)").forEach((x) => { x.disabled = on; });
 }
 
 $("choose").onclick = $("change").onclick = () => $("zip").click();
@@ -343,24 +342,30 @@ function hintText(side, h, full) {   // the card's one-line summary (full: every
   if (!parts.length) return "No hints";
   return "Hints: " + parts.join(" · ") + (h.narrow ? " · nothing else recognised" : "");
 }
+// a row's label with its (?) help, and the help's popover (where: which pop-up, so the ids are its own)
+const tipLabel = (where, key, label, about, forId) => `<span class="label">${forId ? `<label for="${forId}">${label}</label>` : label}<button type="button"
+  class="tip" popovertarget="tip_${where}_${key}" aria-label="${about}">?</button></span>`;
+const tipBox = (where, key, text) => `<div popover id="tip_${where}_${key}" class="tipbox">${text}</div>`;
 function hintFields(h, side, where) {   // label and control pairs: a two-column grid lays them out side by side
   const mixed = !side, fs = HF.factions.filter((f) => mixed || f.side === side);
   const chips = fs.map((f, i) => `${i && f.side !== fs[i - 1].side ? '<span class="fsep"></span>' : ""}<button type="button" class="fchip${(h.factions || []).includes(f.code) ? " on" : ""}" data-fac="${f.code}" aria-pressed="${(h.factions || []).includes(f.code)}">${esc(facName(f.code, mixed))}</button>`).join("");
   const sets = (h.sets || []).map((c) => `<span class="schip">${esc(packName(c))}<button type="button" data-unset="${c}" aria-label="Remove ${esc(packName(c))}">×</button></span>`).join("");
   const text = (k, label, ph) => `<label for="${where}-${k}">${label}</label><input type="text" id="${where}-${k}" data-tok="${k}" maxlength="500" value="${esc(h[k] || "")}" placeholder="${ph}">`;
-  return `<label>Factions</label><span class="fchips">${chips}</span>
-    <label for="${where}-set">Sets</label><span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
-    <span class="hint">Optional. Picking factions and sets tells the AI what to expect, which helps it read the cards.</span>
+  return `${tipLabel(where, "factions", "Factions", "About factions")}<span class="fchips">${chips}</span>
+    ${tipBox(where, "factions", "Optional. Picking factions tells the AI what to expect, which helps the AI read the cards.")}
+    ${tipLabel(where, "sets", "Sets", "About sets", `${where}-set`)}<span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
+    ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI read the cards.")}
     ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
-    <span></span><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label>
-    <span class="hint">Only tick if you're sure: cards from any other faction or set won't be recognised.</span>`;
+    <span></span><span class="checkrow"><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
+      class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
+    ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
 }
 function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share (cards per pocket: when given)
-  return `<label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
-    <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
-    ${cards ? `<label>Cards in each pocket</label><span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
-    <span class="hint">Count each pocket as this many copies of its card.</span>` : ""}
+  return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
+    ${tipBox(where, "side", "If the photos hold only Corp or only Runner cards, pick that side. Picking a side stops mix-ups with similar-looking cards from the other side.")}
+    ${cards ? `${tipLabel(where, "per", "Cards in each pocket", "About cards in each pocket")}<span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
+    ${tipBox(where, "per", "Count each pocket as this many copies of its card.")}` : ""}
     ${hintFields(hints, side, where)}`;
 }
 function drawUpHints() { $("uphints").innerHTML = batchRows(upSide, upHints, "up"); }
@@ -393,6 +398,8 @@ $("hbody").addEventListener("click", (e) => {
   b.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
 });
 $("hdlg").addEventListener("close", () => { editing = null; });
+// the pop-ups' bodies scroll on their own: a (?) help left open would stay where its button was
+document.querySelectorAll("dialog .dbody").forEach((d) => d.addEventListener("scroll", closeTips, { passive: true }));
 function drawCards(focus) {
   $("batches").innerHTML = B.map((b) => batchCard(b, B.find((x) => x.running) ? B.find((x) => x.running).name : null)).join("");
   if (focus) { const el = $("batches").querySelector(focus); if (el) el.focus(); }
