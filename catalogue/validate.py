@@ -5,8 +5,9 @@ Usage: validate.py <out-prefix> [--crops <crop-read-dir>] <run-dir> [<run-dir> .
 
 Each run dir holds one <photo>.json per photo (from ocr.py). Cards are
 counted by TITLE (printings from different sets add up, as deck limits do), and
-by POCKET: a pocket may hold up to 3 stacked copies, but only the front card is
-visible, so each pocket counts as one ("at least one copy").
+by POCKET: a pocket may hold several stacked copies, but only the front card is
+visible, so pockets are counted here; the copies come later, from the batch's
+cards per pocket (the database: pockets x cards per pocket).
 
 With several runs, a card on a photo is accepted as many times as a majority
 of runs agree on (2 runs: both; 3 runs: any 2); the rest goes to review.

@@ -95,7 +95,7 @@ def product_checks(con):
 
 
 def set_cards(code):
-    """An owned product's cards: copies it gives, pockets the photos show for it, and the hand checks."""
+    """An owned product's cards: copies it gives, copies the binders show for it, and the hand checks."""
     lat = nrdb.latest()
     with reading() as con:
         prods = owned.product_cards(con)
@@ -154,7 +154,7 @@ def cards_catalogue():
              "owned": cp[t]["copies"] if t in cp else 0,
              "sources": cp[t]["sources"] if t in cp else "",
              "parts": cp[t]["parts"] if t in cp else [],
-             "seen": cp[t]["pockets_seen"] if t in cp else 0}
+             "seen": cp[t]["seen"] if t in cp else 0}
             for t, c in sorted(nrdb.latest().items())]
 
 

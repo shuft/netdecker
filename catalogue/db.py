@@ -14,15 +14,17 @@ Where: paths.DB ($NETDECKER_DB, else catalogue/netdecker.db). The container sets
 In the database (the state you own):
   products     sets and pre-built decks owned: code, kind, count, name, evidence
   batches      photo batches: slug (runs/<slug>), name (Photos/<name>), side, the hints its prompt was filled in with
-               (factions, sets, note: see ocr.py), when read, when photos were removed
+               (factions, sets, note: see ocr.py), when read, when photos were removed, and cards per pocket
+               (pocket_cards, 1 to 4): how many copies each counted pocket holds, the front card and any behind it
   batch_photos each batch photo's grid of pockets (from pockets.py), and its frame if moved by hand
   pockets      what each pocket holds: per batch, photo and place (r1c1), what the reading decided (read_*), what
                each read said, and what it holds now (title, printing): the reading's, or a hand fix (fixed = 1),
                which a new reading keeps
   batch_cards  what each batch's photos showed: pockets per title, counted from its pockets (a voted or fixed
-               pocket with a title)
-  corrections  hand fixes to a batch's reading: signed pocket change per title. review: set when the batch was read
-               again and its photos now show more (or, for a negative fix, fewer) of that title, so the fix may count
+               pocket with a title). Copies are pockets x the batch's cards per pocket (pool.py)
+  corrections  hand fixes to a batch's reading: signed change in copies per title (not multiplied by cards per
+               pocket). review: set when the batch was read again and its photos now show more (or, for a negative
+               fix, fewer) of that title, or when its cards per pocket changed (a positive fix), so the fix may count
                them twice; cleared when the fix is changed or kept
   singles      copies added by hand (random buys) or taken off (lost, traded)
   set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
@@ -46,7 +48,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 3  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review
+SCHEMA_VERSION = 4  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -64,7 +66,8 @@ CREATE TABLE IF NOT EXISTS batches (
   side TEXT NOT NULL DEFAULT '' CHECK (side IN ('', 'corp', 'runner')),
   imported_at TEXT,
   hints TEXT NOT NULL DEFAULT '{}',
-  photos_removed TEXT);
+  photos_removed TEXT,
+  pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4));
 CREATE TABLE IF NOT EXISTS batch_cards (
   batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
   title TEXT NOT NULL,
@@ -119,6 +122,8 @@ CREATE TABLE IF NOT EXISTS pockets (
   PRIMARY KEY (batch, photo, pos));
 """
 COUNTED = "title != '' AND (fixed = 1 OR read_state = 'voted')"  # the pockets a batch's counts come from
+POCKET_CARDS = range(1, 5)  # cards per pocket a batch can have
+POCKET_CARDS_FILE = "pocket-cards.txt"  # in runs/<slug>: a batch's cards per pocket until its first import
 
 
 def now():
@@ -151,7 +156,9 @@ def upgrade(con):
         raise RuntimeError(f"the database is from a newer Netdecker (schema {row['value']}; this code knows "
                            f"{SCHEMA_VERSION}): update the code, or restore a backup made by this version")
     for table, column, ddl in (("batches", "hints", "hints TEXT NOT NULL DEFAULT '{}'"),
-                               ("corrections", "review", "review TEXT NOT NULL DEFAULT ''")):
+                               ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
+                               ("batches", "pocket_cards",
+                                "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)")):
         if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             try:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
@@ -220,9 +227,19 @@ def read_csv(path):
         return list(csv.DictReader(fh))
 
 
+def pending_pocket_cards(work):
+    """A batch's cards per pocket as kept for its first import (runs/<slug>/pocket-cards.txt); 1 without the file."""
+    f = Path(work) / POCKET_CARDS_FILE
+    n = f.read_text().strip() if f.exists() else "1"
+    if not (n.isdigit() and int(n) in POCKET_CARDS):
+        raise ValueError(f"{f}: cards per pocket must be 1 to 4, not {n!r}")
+    return int(n)
+
+
 def import_batch(con, batch_slug, name=None):
     """Replace a batch's reading with its OCR run's result: its pockets (keeping hand-fixed ones, on photos still in
-    the batch) and the counts from them. Returns (pockets, titles)."""
+    the batch) and the counts from them. The first import takes the batch's cards per pocket from its work folder; a
+    new reading keeps the one it has. Returns (pockets, titles)."""
     work = paths.RUNS / batch_slug
     f, pf = work / f"{batch_slug}-collection.csv", work / f"{batch_slug}-pockets.json"
     if not (f.exists() and pf.exists()):
@@ -231,9 +248,10 @@ def import_batch(con, batch_slug, name=None):
     side = side_f.read_text().strip() if side_f.exists() else ""
     hints = json.dumps(json.loads(hints_f.read_text()) if hints_f.exists() else {}, sort_keys=True)
     before = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
-    con.execute("INSERT INTO batches (slug, name, side, hints) VALUES (?, ?, ?, ?) "
+    con.execute("INSERT INTO batches (slug, name, side, hints, pocket_cards) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT (slug) DO UPDATE SET side = excluded.side, hints = excluded.hints"
-                + (", name = excluded.name" if name else ""), (batch_slug, name or batch_slug, side, hints))
+                + (", name = excluded.name" if name else ""),
+                (batch_slug, name or batch_slug, side, hints, pending_pocket_cards(work)))
     run = read_csv(f)
     checks = {r["title"]: r.get("check") or "" for r in run}
     kept = dropped = 0
@@ -299,6 +317,23 @@ def flag_corrections(con, batch_slug, was, now_):
     return out
 
 
+def flag_for_pocket_cards(con, batch_slug, was, now_):
+    """After a batch's cards per pocket changed from was to now_: mark its title corrections that add copies. Most were
+    added for copies stacked behind the front card, which the new number may now count; on a lower number, each
+    counted pocket gives fewer copies. Not changed by themselves. Returns the titles marked."""
+    out = []
+    for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
+                         (batch_slug,)).fetchall():
+        if r["net"] <= 0:
+            continue
+        why = ("so it may now count twice" if now_ > was else "so check it still adds the copies you meant")
+        con.execute("UPDATE corrections SET review = ? WHERE batch = ? AND title = ?",
+                    (f"Cards per pocket changed from {was} to {now_} on {now()[:10]}. Your change of {r['net']:+d} "
+                     f"was made before that, {why}.", batch_slug, r["title"]))
+        out.append(r["title"])
+    return out
+
+
 def count_pockets(con, batch_slug, checks=None):
     """Rebuild a batch's counts (batch_cards) from its pockets. checks: title -> check note; default: keep the
     notes it has."""
@@ -315,14 +350,14 @@ def count_pockets(con, batch_slug, checks=None):
 def report(con):
     import pool
     coll, cp = pool.collection(con), pool.card_pool(con)
-    unseen = [r for r in cp.values() if r["pockets_seen"] == 0]
+    unseen = [r for r in cp.values() if r["seen"] == 0]
     over = [(t, r) for t, r in cp.items() if r["note"]]
-    print(f"collection: {sum(r['pockets'] for r in coll.values())} pockets, {len(coll)} titles, "
-          f"{sum(1 for r in coll.values() if r['check'])} to check")
+    print(f"collection: {sum(r['copies'] for r in coll.values())} cards in {sum(r['pockets'] for r in coll.values())} "
+          f"pockets, {len(coll)} titles, {sum(1 for r in coll.values() if r['check'])} to check")
     print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards; "
           f"not seen in binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
     for t, r in sorted(over):
-        print(f"  more pockets than copies: {t}: {r['pockets_seen']} pockets vs {r['copies']} copies ({r['sources']})")
+        print(f"  more seen than owned: {t}: {r['seen']} seen vs {r['copies']} copies ({r['sources']})")
 
 
 def export(con, out):

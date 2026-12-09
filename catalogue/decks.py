@@ -196,7 +196,7 @@ def build(con, max_missing=3):
             "owned": int(p["copies"]) if p else 0,
             "sources": p["sources"] if p else "",
             "binders": binders.get(t, ""),
-            "seen": int(p["pockets_seen"]) if p else 0,
+            "seen": int(p["seen"]) if p else 0,
         }
         if p and p["confirmed"]:
             e["confirmed"] = p["confirmed"]  # copies you checked as there that the photos may not show
