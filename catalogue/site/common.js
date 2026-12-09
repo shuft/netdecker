@@ -1,5 +1,6 @@
 /* Shared by Netdecker's pages, loaded in <head> so the theme is set before the page paints (dark unless light was
-   chosen); each page's own script follows with defer. $ and esc for building the page; api() for the server. */
+   chosen); each page's own script follows with defer. $ and esc for building the page; api() for the server; the
+   (?) help's popovers. */
 document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark";
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,19 @@ function putHTML(el, markup) {
   for (const x of el.querySelectorAll("[data-style]")) x.style.cssText = x.dataset.style;
   return el;
 }
+
+/* ---------- (?) help: the longer text in a popover by its button; scrolling closes it ---------- */
+document.addEventListener("beforetoggle", (e) => {   // caught on the way down: popovers drawn later too
+  const tip = e.target;
+  if (!tip.classList || !tip.classList.contains("tipbox") || e.newState !== "open") return;
+  const b = document.querySelector(`[popovertarget="${tip.id}"]`).getBoundingClientRect(), below = b.bottom < innerHeight * 0.6;
+  tip.style.left = Math.max(8, Math.min(b.left - 10, innerWidth - 328)) + "px";
+  tip.style.top = below ? b.bottom + 6 + "px" : "auto";
+  tip.style.bottom = below ? "auto" : innerHeight - b.top + 6 + "px";
+}, true);
+const closeTips = () => document.querySelectorAll(".tipbox:popover-open").forEach((t) => t.hidePopover());
+window.addEventListener("scroll", closeTips, { passive: true });
+window.addEventListener("resize", closeTips);
 
 function setTheme(t) {
   document.documentElement.dataset.theme = t; localStorage.setItem("theme", t);

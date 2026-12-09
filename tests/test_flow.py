@@ -1,6 +1,6 @@
 """A batch from upload to delete, through the real pipeline (run-binder.sh, ocr.py, validate.py, pockets.py, the
-import), with a fake AI server reading a made-up photo of four cards (support.binder_photo and FakeAI): upload, read,
-the cards in the collection and on the Review screen, a pocket fixed, a title corrected, cards per pocket set, the
+import), with a fake AI server reading a made-up photo of four cards (support.binder_photo and FakeAI): upload, cards
+per pocket set before the first reading (as the upload pop-up does), read, the cards in the collection and on the Review screen, a pocket fixed, a title corrected, cards per pocket set, the
 photo turned and read again, then the batch deleted. Needs Pillow (the container has it; elsewhere, a venv with it)."""
 import io, time, unittest, zipfile
 from pathlib import Path
@@ -55,12 +55,21 @@ class BatchFlowTest(unittest.TestCase):
         self.assertEqual((status, j["photos"], j["skipped"]), (200, 1, 1), j)
         self.assertEqual(self.srv.post(f"/api/batches/upload?name={quote(NAME)}", None, raw=z.getvalue())[0], 400)
 
+        # cards per pocket after the upload and before the reading, as the upload pop-up sends them: kept for the import
+        j = self.srv.ok("POST", B + "/pocket-cards", {"cards": 2})
+        self.assertEqual((j["pocket_cards"], j["processed"], j["rebuilt"]), (2, False, False))
+
         # read it: three reads of the page, the grid, a close-up of each pocket, the vote, the import
         self.srv.ok("POST", B + "/process", {"side": "corp", "hints": {}})
         st = self.wait_for_reading()
         self.assertTrue(st["processed"], st["log"])
         self.assertEqual(st["reads"], {"low": 1, "medium": 1, "xhigh": 1})
         want = {"Hedge Fund": 1, "Ice Wall": 1, "Enigma": 1, "Wotan": 1}  # "Wotn" matched as Wotan, a corp card
+        self.assertEqual(self.counts(), {t: 2 for t in want})  # the first import took the 2 per pocket set before it
+        listed = {b["name"]: b for b in self.srv.ok("GET", "/api/batches")["batches"]}
+        self.assertEqual((listed[NAME]["pocket_cards"], listed[NAME]["cards"]), (2, 8))
+        j = self.srv.ok("POST", B + "/pocket-cards", {"cards": 1})  # back to one: the counts as read
+        self.assertEqual((j["was"], j["rebuilt"], j["corrections_to_review"]), (2, True, []))
         self.assertEqual(self.counts(), want)
         reads = [p for p, _ in self.ai.seen if p.endswith("/chat/completions")]
         self.assertEqual(len(reads), 3 + 4)  # three page reads, four close-ups
@@ -97,6 +106,13 @@ class BatchFlowTest(unittest.TestCase):
         self.assertEqual({c["title"]: c["pockets"] for c in j["cards"]}, want)
         cards = {c["title"]: c for c in self.srv.ok("GET", "/api/cards")["cards"]}
         self.assertEqual((cards["Hedge Fund"]["owned"], cards["Ice Wall"]["owned"]), (4, 2))
+        # the Review screen's "Your earlier changes" shows the correction's own note: why it's marked
+        ph = self.srv.ok("GET", B + "/photos")
+        self.assertEqual(ph["pocket_cards"], 2)  # the Review header: pockets, and the cards they hold
+        fixes = ph["corrections"]
+        self.assertEqual(fixes["Hedge Fund"]["change"], 2)
+        self.assertRegex(fixes["Hedge Fund"]["review"], r"^Cards per pocket changed from 1 to 2 on \d{4}-\d\d-\d\d\. "
+                                                         r"Your change of \+2 was made before that, so it may now count twice\.$")
 
         # turned a quarter and read again from the start: the same cards, the turn recorded, the cards per pocket kept
         self.srv.ok("POST", B + "/grid", {"photo": "IMG_0001", "turn": 90, "frame": None})

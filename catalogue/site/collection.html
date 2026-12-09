@@ -44,22 +44,6 @@
         <p>HEIC, JPG or PNG, up to 4 GB. Folders inside the zip are fine; other files are skipped.</p>
         <div class="actions"><button class="btn primary" id="choose">Choose a zip…</button></div>
       </div>
-      <div id="chosen" hidden>
-        <div class="file"><span class="big">🗜</span><b id="fname"></b><span class="meta" id="fsize"></span>
-          <button class="btn" id="change">Change</button></div>
-        <div class="form">
-          <label for="zipname">Batch name</label><input type="text" id="zipname" maxlength="61">
-          <span class="hint">Shown in Import history. Letters, numbers, spaces, - and _.</span>
-          <label>Cards are</label>
-          <span class="seg" id="upside"><button data-side="corp">Corp</button><button data-side="runner">Runner</button><button data-side="" class="on">Mixed</button></span>
-          <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with
-            similar-looking cards from the other side.</span>
-          <div class="hfields" id="uphints"></div>
-        </div>
-        <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn" id="uponly">Upload only</button>
-          <button class="btn primary" id="upgo">Upload &amp; process</button></div>
-        <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>
-      </div>
       <div class="msgline" id="upmsg"></div>
       <input type="file" id="zip" accept=".zip,application/zip" hidden>
       <datalist id="setlist"></datalist>
@@ -70,6 +54,7 @@
     <div id="add-history" hidden>
       <div class="listhead"><span class="n" id="bcount"></span>
         <a class="more" href="settings.html#batches">Batch settings →</a></div>
+      <div class="msgline lead" id="histmsg"></div>
       <div class="cards" id="batches"></div>
     </div>
   </div>
@@ -170,10 +155,28 @@
 </dialog>
 
 <dialog class="sets small" id="hdlg" aria-labelledby="htitle">
-  <div class="dhead"><h2 id="htitle"></h2><div class="meta">What the AI is told about this batch's photos, and which cards it looks for.</div></div>
+  <div class="dhead"><h2 id="htitle"></h2></div>
   <div class="dbody" id="hbody"></div>
   <div class="dfoot"><span class="msg" id="hmsg"></span>
     <button class="btn" id="hcancel">Cancel</button><button class="btn" id="hsave">Save</button><button class="btn primary" id="hrun">Save &amp; process</button></div>
+</dialog>
+
+<dialog class="sets small" id="updlg" aria-labelledby="uptitle">
+  <div class="dhead"><div class="dtop"><h2 id="uptitle"></h2><button class="btn" id="change">Change</button></div>
+    <div class="meta" id="fsize"></div></div>
+  <div class="dbody">
+    <div class="hgrid">
+      <span class="label"><label for="zipname">Batch name</label><button type="button" class="tip"
+        popovertarget="tip_up_name" aria-label="About the batch name">?</button></span>
+      <input type="text" id="zipname" maxlength="61">
+      <div popover id="tip_up_name" class="tipbox">The batch name is shown in Import history. Use letters, numbers,
+        spaces, - and _.</div>
+      <div class="hfields" id="uphints"></div>
+    </div>
+    <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>
+  </div>
+  <div class="dfoot"><span class="msg" id="umsg"></span>
+    <button class="btn" id="cancel">Cancel</button><button class="btn" id="uponly">Upload only</button><button class="btn primary" id="upgo">Upload &amp; process</button></div>
 </dialog>
 
 <div class="bar" id="bbar" hidden>

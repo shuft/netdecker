@@ -308,16 +308,17 @@ def import_batch(con, batch_slug, name=None):
 def flag_corrections(con, batch_slug, was, now_):
     """After a new reading: mark the batch's title corrections that may now count twice. A positive fix whose title
     the photos now show more of (it may have been added because the photos missed it), or a negative one whose title
-    they show fewer of. Not changed by themselves: a fix can also be copies stacked behind the front card.
-    Returns the titles marked."""
+    they show fewer of. Not changed by themselves: a fix can also be copies stacked behind the front card. A note
+    already there stays, the new one after it. Returns the titles marked."""
     out = []
     for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
                          (batch_slug,)).fetchall():
         a, b, net = was.get(r["title"], 0), now_.get(r["title"], 0), r["net"]
         if (net > 0 and b > a) or (net < 0 and b < a):
-            con.execute("UPDATE corrections SET review = ? WHERE batch = ? AND title = ?",
-                        (f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} "
-                         f"was made before that, so it may now count twice.", batch_slug, r["title"]))
+            note = (f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} "
+                    f"was made before that, so it may now count twice.")
+            con.execute("UPDATE corrections SET review = CASE WHEN review = '' THEN ? ELSE review || ' ' || ? END "
+                        "WHERE batch = ? AND title = ?", (note, note, batch_slug, r["title"]))
             out.append(r["title"])
     return out
 

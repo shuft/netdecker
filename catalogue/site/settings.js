@@ -1,18 +1,5 @@
 /* The Settings page: batch management, the AI, NetrunnerDB and storage, saved together from the bar at the bottom.
    Uses common.js ($, esc, api). */
-/* ---------- (?) help: the longer text in a popover by its button; scrolling closes it ---------- */
-document.addEventListener("beforetoggle", (e) => {   // caught on the way down: Storage's popovers are drawn later
-  const tip = e.target;
-  if (!tip.classList || !tip.classList.contains("tipbox") || e.newState !== "open") return;
-  const b = document.querySelector(`[popovertarget="${tip.id}"]`).getBoundingClientRect(), below = b.bottom < innerHeight * 0.6;
-  tip.style.left = Math.max(8, Math.min(b.left - 10, innerWidth - 328)) + "px";
-  tip.style.top = below ? b.bottom + 6 + "px" : "auto";
-  tip.style.bottom = below ? "auto" : innerHeight - b.top + 6 + "px";
-}, true);
-const closeTips = () => document.querySelectorAll(".tipbox:popover-open").forEach((t) => t.hidePopover());
-window.addEventListener("scroll", closeTips, { passive: true });
-window.addEventListener("resize", closeTips);
-
 /* ---------- photo reading ---------- */
 const OKEYS = ["base_url", "model", "thinking_style", "max_tokens", "image_side", "parallel", "timeout", "extra"];
 const OSWITCHES = ["crops", "narrow"];   // on / off, as checkboxes

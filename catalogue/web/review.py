@@ -31,9 +31,11 @@ def printings_of(title):
 
 def batch_photos(name):
     """A read batch's photos, each with its grid and its pockets (the reading, and any hand fix), the printings of
-    every title they mention, and the batch's title corrections (the Cards tab), which count on top."""
+    every title they mention, the batch's title corrections (the Cards tab), which count on top, and its cards per
+    pocket."""
     with reading() as con:
         s = processed_batch(con, name)
+        per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
         photos = db.rows(con, "SELECT photo, rows, cols, how, frame FROM batch_photos WHERE batch = ?", s)
         rows = db.rows(con, "SELECT * FROM pockets WHERE batch = ?", s)
         fixes = {r["title"]: {"change": r["n"], "review": r["review"] or ""} for r in con.execute(
@@ -58,7 +60,7 @@ def batch_photos(name):
         out.append({**ph, "frame": frame, "grid": frame or frame_of(ps), "image": f.exists(),
                     "v": f.stat().st_mtime_ns // 1_000_000 if f.exists() else 0, "pockets": ps,
                     "review": sum(1 for x in ps if x["state"] == "review")})
-    return {"name": name, "photos": out, "corrections": fixes, "reading": AGAIN.get(name) if name in BUSY else None,
+    return {"name": name, "photos": out, "corrections": fixes, "pocket_cards": per, "reading": AGAIN.get(name) if name in BUSY else None,
             "printings": {t: printings_of(t) for t in sorted(titles - {""})}}
 
 

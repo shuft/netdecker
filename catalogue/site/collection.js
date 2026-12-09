@@ -230,36 +230,55 @@ window.addEventListener("hashchange", showView);
 /* ---------- add from photos ---------- */
 let polling = null, file = null, upSide = "", confirming = null, B = [];
 let HF = { factions: [], uses: [], own: [], narrow: false };   // what the hint fields need (from /api/batches)
-let upHints = {};          // the upload form's hints
-let editing = null;        // the batch card whose hints are open: {name, side, hints}
+let upHints = {};          // the upload pop-up's hints
+let upCards = 1;           // and its cards in each pocket
+let upDone = null;         // the zip's upload, when saving cards per pocket after it failed: {name, photos, skipped}
+let sending = false;       // a zip is on its way to the server, or what follows it
+let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
+const nOf = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`, nPhotos = (n) => nOf(n, "photo");
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
 
-function pickFile(f) {
-  if (!f) return;
-  if (!/\.zip$/i.test(f.name)) { upMsg(`${f.name} isn't a .zip file.`, "err"); return; }
-  file = f; upMsg("");
-  $("fname").textContent = f.name; $("fsize").textContent = fmtSize(f.size);
+function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its name and the rows to fill in
+  if (!f || upDone) return;   // a zip uploaded already, what follows it not saved: that one stays
+  if (!/\.zip$/i.test(f.name)) { ($("updlg").open ? dlgMsg : upMsg)(`${f.name} isn't a .zip file.`, "err"); return; }
+  file = f; upMsg(""); dlgMsg("");
+  $("uptitle").textContent = `Import ${f.name}`; $("uptitle").title = f.name; $("fsize").textContent = fmtSize(f.size);
   const base = f.name.replace(/\.zip$/i, "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   $("zipname").value = /^[A-Za-z0-9]/.test(base) ? base : `New ${today}`;
-  $("pick").hidden = true; $("chosen").hidden = false; $("uprog").hidden = true;
-  upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); drawUpHints();
-  setUploading(false); $("zipname").focus(); $("zipname").select();
+  $("uprog").hidden = true;
+  upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); upCards = 1; upDone = null; drawUpHints();
+  setUploading(false);
+  if (!$("updlg").open) $("updlg").showModal();
+  $("zipname").focus(); $("zipname").select();
 }
-function resetUpload() { file = null; $("zip").value = ""; $("pick").hidden = false; $("chosen").hidden = true; }
+function resetUpload() { file = null; $("zip").value = ""; if ($("updlg").open) $("updlg").close(); }
 function upMsg(text, cls) { $("upmsg").className = "msgline" + (cls ? " " + cls : ""); $("upmsg").textContent = text; }
+function histMsg(text, cls) { $("histmsg").className = "msgline lead" + (cls ? " " + cls : ""); $("histmsg").textContent = text; }   // Import history's line
+function dlgMsg(text, cls) { $("umsg").className = "msg" + (cls ? " " + cls : ""); $("umsg").textContent = text; }
 function setUploading(on) {
+  sending = on;
   for (const id of ["cancel", "uponly", "upgo", "change", "zipname"]) $(id).disabled = on;
-  $("uphints").querySelectorAll("input, button").forEach((x) => { x.disabled = on; });
+  $("uphints").querySelectorAll("input, button:not(.tip)").forEach((x) => { x.disabled = on; });
 }
 
 $("choose").onclick = $("change").onclick = () => $("zip").click();
 $("zip").onchange = () => pickFile($("zip").files[0]);
 $("cancel").onclick = () => { resetUpload(); upMsg(""); };
-$("upside").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; upSide = b.dataset.side;
-  $("upside").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-  keepSide(upHints, upSide); drawUpHints(); };
+$("updlg").addEventListener("cancel", (e) => {   // Esc: not while the zip is on its way
+  if (sending) { e.preventDefault(); dlgMsg("Still uploading: wait for it to finish.", "err"); }
+});
+$("updlg").addEventListener("close", () => {
+  if (sending) $("updlg").showModal();   // a second Esc can close it without asking: the upload goes on, so it stays shown
+  else {
+    file = null; $("zip").value = "";
+    if (upDone) {   // closed after a failed save: the photos stay
+      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The cards in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
+      upDone = null; loadBatches();
+    }
+  }
+});
 // drag and drop anywhere on the Add cards view; never let the browser open the file instead
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
 $("view-add").addEventListener("dragover", () => {   // a zip dragged over Import history: show the drop zone
@@ -267,35 +286,52 @@ $("view-add").addEventListener("dragover", () => {   // a zip dragged over Impor
   $("drop").classList.add("over");
 });
 $("view-add").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("view-add").contains(e.relatedTarget)) $("drop").classList.remove("over"); });
-$("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (!$("uprog").hidden && $("cancel").disabled) return; pickFile(e.dataTransfer.files[0]); });
+$("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (sending) return; pickFile(e.dataTransfer.files[0]); });
 
 function upload(andProcess) {
+  if (upDone) return afterUpload(andProcess);   // the photos are there already: only what follows the upload, again
   const name = $("zipname").value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { upMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
-  if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { upMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { dlgMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
+  if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { dlgMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `api/batches/upload?name=${encodeURIComponent(name)}`);
   xhr.setRequestHeader("Content-Type", "application/zip");
-  setUploading(true); upMsg(""); $("uprog").hidden = false;
+  setUploading(true); dlgMsg(""); $("uprog").hidden = false;
   xhr.upload.onprogress = (e) => { if (!e.lengthComputable) return; const pc = Math.round(100 * e.loaded / e.total);
     $("upbar").style.width = pc + "%"; $("uptext").textContent = pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : "Unpacking photos…"; };
   xhr.onload = async () => {
     let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
-    if (xhr.status !== 200) { setUploading(false); $("uprog").hidden = true; upMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
-    resetUpload();
-    const skipped = j.skipped ? ` ${j.skipped} other file${j.skipped > 1 ? "s" : ""} skipped.` : "";
-    if (andProcess) {
-      const r = await startProcess(j.name, upSide, upHints);
-      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”. Processing has started: follow it in Import history.${skipped}` : `${j.photos} photos uploaded as “${j.name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
-    } else {
-      const r = await saveHints(j.name, upSide, upHints);
-      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”.${skipped} To process them, find the batch in Import history.`
-        : `${j.photos} photos uploaded as “${j.name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
-    }
-    await loadBatches();
+    setUploading(false);
+    if (xhr.status !== 200) { $("uprog").hidden = true; dlgMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
+    upDone = { name: j.name, photos: j.photos, skipped: j.skipped };
+    await afterUpload(andProcess);
   };
-  xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; upMsg("Upload failed: is the server still running?", "err"); };
+  xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; dlgMsg("Upload failed: is the server still running?", "err"); };
   xhr.send(file);
+}
+async function afterUpload(andProcess) {   // the zip is in: cards per pocket (kept for the first reading), then the reading or the hints
+  const { name, photos, skipped } = upDone;
+  if (upCards !== 1) {
+    setUploading(true); $("uptext").textContent = "Saving cards in each pocket…";
+    const r = await savePocketCards(name, upCards);
+    setUploading(false);
+    if (!r.ok) {   // the pop-up stays, the reading not started; its buttons try again without uploading again
+      $("uprog").hidden = true; $("zipname").disabled = $("change").disabled = true;   // the photos are in, under that name
+      dlgMsg(`${nPhotos(photos)} uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
+      return;
+    }
+  }
+  upDone = null; resetUpload();
+  const more = skipped ? ` ${skipped} other file${skipped > 1 ? "s" : ""} skipped.` : "";
+  if (andProcess) {
+    const r = await startProcess(name, upSide, upHints);
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+  } else {
+    const r = await saveHints(name, upSide, upHints);
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Import history.`
+      : `${nPhotos(photos)} uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
+  }
+  await loadBatches();
 }
 $("uponly").onclick = () => upload(false);
 $("upgo").onclick = () => upload(true);
@@ -332,57 +368,81 @@ function hintText(side, h, full) {   // the card's one-line summary (full: every
   if (!parts.length) return "No hints";
   return "Hints: " + parts.join(" · ") + (h.narrow ? " · nothing else recognised" : "");
 }
+// a row's label with its (?) help, and the help's popover (where: which pop-up, so the ids are its own)
+const tipLabel = (where, key, label, about, forId) => `<span class="label">${forId ? `<label for="${forId}">${label}</label>` : label}<button type="button"
+  class="tip" popovertarget="tip_${where}_${key}" aria-label="${about}">?</button></span>`;
+const tipBox = (where, key, text) => `<div popover id="tip_${where}_${key}" class="tipbox">${text}</div>`;
 function hintFields(h, side, where) {   // label and control pairs: a two-column grid lays them out side by side
   const mixed = !side, fs = HF.factions.filter((f) => mixed || f.side === side);
   const chips = fs.map((f, i) => `${i && f.side !== fs[i - 1].side ? '<span class="fsep"></span>' : ""}<button type="button" class="fchip${(h.factions || []).includes(f.code) ? " on" : ""}" data-fac="${f.code}" aria-pressed="${(h.factions || []).includes(f.code)}">${esc(facName(f.code, mixed))}</button>`).join("");
   const sets = (h.sets || []).map((c) => `<span class="schip">${esc(packName(c))}<button type="button" data-unset="${c}" aria-label="Remove ${esc(packName(c))}">×</button></span>`).join("");
   const text = (k, label, ph) => `<label for="${where}-${k}">${label}</label><input type="text" id="${where}-${k}" data-tok="${k}" maxlength="500" value="${esc(h[k] || "")}" placeholder="${ph}">`;
-  return `<label>Factions</label><span class="fchips">${chips}</span>
-    <label for="${where}-set">Sets</label><span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
-    <span class="hint">Optional. Picking factions and sets tells the AI what to expect, which helps it read the cards.</span>
+  return `${tipLabel(where, "factions", "Factions", "About factions")}<span class="fchips">${chips}</span>
+    ${tipBox(where, "factions", "Optional. Picking factions tells the AI what to expect, which helps the AI read the cards.")}
+    ${tipLabel(where, "sets", "Sets", "About sets", `${where}-set`)}<span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
+    ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI read the cards.")}
     ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
-    <span></span><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label>
-    <span class="hint">Only tick if you're sure: cards from any other faction or set won't be recognised.</span>`;
+    <span></span><span class="checkrow"><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
+      class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
+    ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
 }
-function drawUpHints() { $("uphints").innerHTML = hintFields(upHints, upSide, "up"); }
-function drawHintDlg(focus) {   // the batch's Edit pop-up: side, factions, sets, note, filter
+function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share
+  return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
+    ${tipBox(where, "side", "If the photos hold only Corp or only Runner cards, pick that side. Picking a side stops mix-ups with similar-looking cards from the other side.")}
+    ${cards ? `${tipLabel(where, "per", "Cards in each pocket", "About cards in each pocket")}<span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
+    ${tipBox(where, "per", "Count each pocket as this many copies of its card.")}` : ""}
+    ${hintFields(hints, side, where)}`;
+}
+function drawUpHints() { $("uphints").innerHTML = batchRows(upSide, upHints, "up", upCards); }
+function drawHintDlg(focus) {   // the batch's Edit pop-up: side, cards per pocket, factions, sets, note, filter
   const b = B.find((x) => x.name === editing.name) || {}, other = B.find((x) => x.running);
   $("htitle").textContent = `Edit ${editing.name}`;
-  $("hbody").innerHTML = `<div class="hgrid">
-    <label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === editing.side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
-    <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
-    ${hintFields(editing.hints, editing.side, "ed")}</div>`;
+  $("hbody").innerHTML = `<div class="hgrid">${batchRows(editing.side, editing.hints, "ed", editing.cards)}</div>`;
   $("hrun").textContent = b.processed ? "Save & run again" : "Save & process";
   $("hrun").disabled = !!other; $("hrun").title = other ? `${other.name} is being processed` : "";
   if (focus) { const el = $("hbody").querySelector(focus); if (el) el.focus(); }
 }
 async function hintDlgSave(run) {
   const btns = ["hcancel", "hsave", "hrun"].map($); btns.forEach((x) => { x.disabled = true; });
-  const r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
+  let r = { ok: true };
+  let marked = [];
+  if (editing.cards !== editing.savedCards) {   // cards per pocket first, so a reading started next counts with it
+    r = await savePocketCards(editing.name, editing.cards);
+    if (r.ok) {   // saved, even if what follows fails: reopening shows it
+      editing.savedCards = r.pocket_cards; marked = r.marked;
+      const b = B.find((x) => x.name === editing.name); if (b) b.pocket_cards = r.pocket_cards;
+    }
+  }
+  if (r.ok) r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
   btns.forEach((x) => { x.disabled = false; });
   if (!r.ok) { $("hmsg").className = "msg err"; $("hmsg").textContent = r.error; return; }
+  if (marked.length) histMsg(`${marked.length} of your changes to ${editing.name} ${marked.length === 1 ? "needs" : "need"} checking: see Review.`);
   editing = null; $("hdlg").close(); loadBatches();
 }
 $("hsave").onclick = () => hintDlgSave(false);
 $("hrun").onclick = () => hintDlgSave(true);
 $("hcancel").onclick = () => $("hdlg").close();
 $("hdlg").addEventListener("close", () => { editing = null; });
+// the pop-ups' bodies scroll on their own: a (?) help left open would stay where its button was
+document.querySelectorAll("dialog .dbody").forEach((d) => d.addEventListener("scroll", closeTips, { passive: true }));
 function drawCards(focus) {
   $("batches").innerHTML = B.map((b) => batchCard(b, B.find((x) => x.running) ? B.find((x) => x.running).name : null)).join("");
   if (focus) { const el = $("batches").querySelector(focus); if (el) el.focus(); }
 }
-// one set of listeners each for the upload form and the cards' editor
-function hintEvents(box, state, redraw) {   // state(): {side, hints} being edited, or null
+// one set of listeners each for the upload pop-up and the Edit pop-up
+function hintEvents(box, state, redraw) {   // state(): {side, hints, cards} being edited, or null
   box.addEventListener("click", (e) => {
     const st = state(); if (!st) return;
     const f = e.target.closest("[data-fac]"), u = e.target.closest("[data-unset]"), s = e.target.closest("[data-hside] button");
+    const per = e.target.closest("[data-per]");
     if (f) {
       const on = new Set(st.hints.factions || []); on.has(f.dataset.fac) ? on.delete(f.dataset.fac) : on.add(f.dataset.fac);
       st.hints.factions = HF.factions.map((x) => x.code).filter((c) => on.has(c));
       f.classList.toggle("on", on.has(f.dataset.fac)); f.setAttribute("aria-pressed", on.has(f.dataset.fac));
     } else if (u) { st.hints.sets = (st.hints.sets || []).filter((c) => c !== u.dataset.unset); redraw("[list=setlist]"); }
     else if (s) { st.side = s.dataset.side; keepSide(st.hints, st.side); redraw(); }
+    else if (per) { st.cards = +per.dataset.per; per.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === per)); }
   });
   const typed = (e) => {
     const st = state(), el = e.target; if (!st || !box.contains(el)) return;
@@ -396,12 +456,24 @@ function hintEvents(box, state, redraw) {   // state(): {side, hints} being edit
   };
   box.addEventListener("input", typed); box.addEventListener("change", typed);
 }
-hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) {}, hints: upHints }), (focus) => {
+hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) { upSide = v; }, hints: upHints,
+  get cards() { return upCards; }, set cards(v) { upCards = v; } }), (focus) => {
   drawUpHints(); if (focus) $("uphints").querySelector(focus).focus(); });
 hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
 async function saveHints(name, side, hints) {
   try { await api(`api/batches/${encodeURIComponent(name)}/hints`, { side, hints }); return { ok: true }; }
   catch (err) { return { ok: false, error: err.message }; }
+}
+async function savePocketCards(name, cards) {   // once read, the counts change: the page takes the rebuilt collection
+  let j;
+  try { j = await api(`api/batches/${encodeURIComponent(name)}/pocket-cards`, { cards }); }
+  catch (err) { return { ok: false, error: err.message }; }
+  if (j.state) {   // unsaved set and singles changes survive
+    const keep = { ...draft }, skeep = { ...sdraft };
+    load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
+    CARDLIST = null;
+  }
+  return { ok: true, pocket_cards: j.pocket_cards, marked: j.corrections_to_review || [] };   // marked: titles to check
 }
 
 const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
@@ -421,11 +493,11 @@ function batchCard(b, running) {
         ? `<p>Remove the ${b.cards} cards read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Remove cards</button></div>`
         : b.processed
-        ? `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
+        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span>
              <button class="btn" data-act="keep-cards" title="Deletes the photos; the cards stay in your collection">Keep cards</button>
              <button class="btn danger solid" data-act="drop-cards" title="Deletes the photos and takes their cards out of your collection">Delete cards too</button></div>`
-        : `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good? This can't be undone.</p>
+        : `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good? This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Delete photos</button></div>`}</div>`
       : `<div class="row"><select aria-label="Side" ${b.running || b.cards_only ? "disabled" : ""} ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${sides}</select>
         <button class="btn${b.processed ? "" : " primary"}" data-act="process" ${running || b.cards_only ? "disabled" : ""}
@@ -442,7 +514,7 @@ async function loadBatches() {
   const failed = new Set(B.filter((b) => b.failed).map((b) => b.name));
   B = j.batches.map((b) => ({ ...b, failed: failed.has(b.name) && !b.running }))
     .sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));
-  $("bcount").textContent = B.length ? `${B.length} batch${B.length === 1 ? "" : "es"} · ${B.reduce((n, b) => n + b.photos, 0)} photos` : "No batches yet.";
+  $("bcount").textContent = B.length ? `${B.length} batch${B.length === 1 ? "" : "es"} · ${nPhotos(B.reduce((n, b) => n + b.photos, 0))}` : "No batches yet.";
   $("hcount").textContent = B.length || "";
   $("batches").innerHTML = B.map((b) => batchCard(b, j.running)).join("") || `<p class="aside">No photo batches yet.</p>`;
   if (j.running && !polling) poll(j.running);
@@ -475,7 +547,8 @@ $("batches").addEventListener("click", async (e) => {
   const card = btn.closest(".bcard"), name = card.dataset.name, act = btn.dataset.act;
   if (act === "fix") { location.hash = "#batch/" + encodeURIComponent(name); return; }
   if (act === "hints") { const b = B.find((x) => x.name === name);
-    editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})) };
+    histMsg("");
+    editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})), cards: b.pocket_cards || 1, savedCards: b.pocket_cards || 1 };
     $("hmsg").textContent = ""; drawHintDlg(); $("hdlg").showModal(); return; }
   if (act === "delete") { confirming = name; return loadBatches(); }
   if (act === "keep") { confirming = null; return loadBatches(); }
@@ -621,7 +694,9 @@ function renderPhotos() {
   const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
   const counted = all.filter((k) => k.counted).length;
   const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
-  $("rmeta").innerHTML = `${counted} card${counted === 1 ? "" : "s"} on ${photos.length} photo${photos.length === 1 ? "" : "s"} · `
+  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold
+  $("rmeta").innerHTML = (per > 1 ? `${nOf(counted, "pocket")} on ${nPhotos(photos.length)} (${nOf(counted * per, "card")})`
+    : `${nOf(counted, "card")} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
@@ -791,9 +866,9 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         <b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
         <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span></button>`).join("")}</div>` : "")
+    // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
-        <p>Before this batch was read again, you ${c.change > 0 ? `added ${c.change}` : `took off ${-c.change}`} by hand on the Cards tab.
-          The photos now show ${c.change > 0 ? "more" : "fewer"}, so your change may count twice.</p>
+        <p>${esc(c.review)}</p>
         <div class="pact"><button class="btn" data-keep="${esc(t)}">Keep my change</button><button class="btn" data-undo="${esc(t)}">Undo it</button></div></div>`).join("")}</div>` : "")
     + (items.length || rechecks.length ? "" : `<p class="hint">Nothing to check in this batch.</p>`);
   $("ppanel").hidden = false; placePanel();

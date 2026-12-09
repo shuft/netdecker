@@ -43,13 +43,7 @@ section h2 .quick { margin-left: auto; display: flex; gap: 6px; }
 .drop .big { font-size: 34px; line-height: 1; color: var(--muted); }
 .drop h2 { font-size: 17px; margin: 10px 0 4px; }
 .drop p { margin: 4px 0; color: var(--muted); }
-.drop .file { display: flex; align-items: center; gap: 12px; justify-content: center; margin-bottom: 18px; }
-.drop .file b { font-size: 15px; }
-.form { display: grid; grid-template-columns: 110px minmax(0, 340px); gap: 12px 14px; align-items: center; justify-content: center; text-align: left; }
-.form label { color: var(--muted); }
-.form input[type=text] { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--field); color: var(--ink); }
-.form .hint { grid-column: 2; color: var(--muted); font-size: 12px; margin-top: -6px; }
-/* hint fields: two columns in the upload form, stacked in a batch card's editor */
+/* the upload pop-up: the rows it shares with Edit sit in its grid */
 .hfields { display: contents; }
 .fchips, .setchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .fchip { border: 1px solid var(--line); background: var(--field); color: var(--muted); border-radius: 12px; padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer; }
@@ -62,21 +56,20 @@ section h2 .quick { margin-left: auto; display: flex; gap: 6px; }
 .setchips input[type=text] { flex: 1; min-width: 160px; }
 label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-.hgrid { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px 14px; align-items: center; padding: 16px 0; }
-.hgrid > label:not(.check) { color: var(--muted); }
+.hgrid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 14px; align-items: center; padding: 16px 0; }
+.hgrid .label, .hgrid label:not(.check) { color: var(--muted); }
+.hgrid .checkrow { display: flex; align-items: center; }
 .hgrid input[type=text] { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--field); color: var(--ink); }
-.hgrid .hint { grid-column: 2; color: var(--muted); font-size: 12px; margin-top: -6px; }
 .hgrid .seg { justify-self: start; }
 dialog.sets.small { width: min(620px, calc(100vw - 32px)); }
 dialog.sets.small .dbody { min-height: 0; }
-.form label.check { color: var(--ink); }
 .hsum { display: flex; gap: 8px; align-items: baseline; }
 .hsum span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .linkbtn { border: 0; background: none; color: var(--accent); font: inherit; padding: 0; cursor: pointer; }
 .linkbtn:hover { text-decoration: underline; }
 .linkbtn:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .actions { display: flex; gap: 8px; justify-content: center; margin-top: 20px; }
-.uprog { max-width: 420px; margin: 14px auto 0; }
+.uprog { margin: 0 0 16px; }
 .uprog .prog { height: 8px; }
 .msgline { margin-top: 12px; }
 .msgline.ok { color: var(--ok-ink); } .msgline.err { color: var(--warn-ink); }
@@ -117,6 +110,8 @@ dialog.sets::backdrop { background: rgba(0, 0, 0, .55); }
 .dhead { padding: 14px 18px 0; }
 .dhead h2 { font-size: 17px; margin: 0; }
 .dhead .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.dtop { display: flex; align-items: center; gap: 12px; }   /* a title with a button at its right */
+.dtop h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dtabs { display: flex; gap: 4px; padding: 0 18px; border-bottom: 1px solid var(--line); margin-top: 10px; }
 .dtabs button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); padding: 8px 12px 7px; font: inherit; font-weight: 500; cursor: pointer; }
 .dtabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
@@ -260,8 +255,6 @@ main.wide { max-width: 1480px; }
 .listhead .more { margin-left: auto; color: var(--muted); text-decoration: none; }
 .listhead .more:hover { color: var(--ink); }
 /* What were style attributes in the page (the Content-Security-Policy refuses them). */
-.drop .file .big { font-size: 24px; }
-#fsize { color: var(--muted); }
 #upbar { width: 0; }
 #uptext { color: var(--muted); margin-top: 6px; }
 .aside.intro { margin-top: 0; }
@@ -278,6 +271,7 @@ main.wide { max-width: 1480px; }
 .ppanel h3.later { margin-top: 6px; }
 .precheck .pact { margin: 0; }
 .msgline.lead { margin-top: 0; }
+#histmsg:not(:empty) { margin-bottom: 10px; }
 /* A card's faction dot, from its data-f (neutral, or no faction: grey). */
 .dotf { background: var(--muted); }
 .dotf[data-f="anarch"] { background: #f07a45; } .dotf[data-f="criminal"] { background: #5b8def; }

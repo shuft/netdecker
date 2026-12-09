@@ -1,5 +1,5 @@
-/* Shared by Netdecker's pages: the colours (dark unless light was chosen), the header, the offline notice and the
-   save bar. Each page's own styles follow in <page>.css. */
+/* Shared by Netdecker's pages: the colours (dark unless light was chosen), the header, the offline notice, the
+   save bar and the (?) help. Each page's own styles follow in <page>.css. */
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #667085; --line: #e3e6ec; --accent: #2f5bd3;
   --field: #ffffff; --ok-bg: #e7f6ec; --ok-ink: #1e6b3a; --warn-bg: #fff4e5; --warn-ink: #9a3412; --own: #eef4ff;
@@ -31,3 +31,10 @@ code { background: var(--bg); padding: 2px 6px; border-radius: 4px; }
 .bar button { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
 .bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .bar button:disabled { opacity: .5; cursor: default; }
+/* (?) help: a round button by a label; its text in a popover (common.js places it by the button) */
+.tip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; padding: 0;
+  border: 1px solid var(--muted); border-radius: 50%; background: none; color: var(--muted); font: 600 10.5px/1 system-ui, sans-serif;
+  cursor: pointer; vertical-align: 1px; }
+.tip:hover, .tip:focus-visible { color: var(--accent); border-color: var(--accent); }
+.tipbox { position: fixed; inset: auto; margin: 0; max-width: min(320px, calc(100vw - 16px)); padding: 10px 12px; background: var(--panel);
+  color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); font-size: 12.5px; line-height: 1.5; }
