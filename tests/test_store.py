@@ -544,7 +544,7 @@ class OwnPocketCardsTest(BatchCase):
             "Ice Wall": (-1, "")})  # the same copies as before
         self.assertEqual(self.last_change()[1]["corrections_to_review"], ["Hedge Fund"])
 
-    def test_a_new_card_in_a_pocket_of_several_is_checked_against_both_titles(self):
+    def test_a_new_card_in_a_pocket_is_checked_against_both_titles(self):
         self.fix("r1c1", cards=3)  # Ice Wall: 3 + 1
         with writing() as con:
             batches.write_corrections(con, self.name, {"Ice Wall": -2, "Enigma": 1}, "")
@@ -554,20 +554,51 @@ class OwnPocketCardsTest(BatchCase):
             self.assertEqual(str(e.exception), f"Ice Wall's change of -2 would take off more copies than the photos "
                                                f"show {how} (1). Change that correction first.")
         self.assertEqual(self.pocket("r1c1")["title"], "Ice Wall")
-        self.fix("r1c2", title="Enigma")  # one card: Ice Wall still shows 3, and Enigma gains one copy
-        self.assertEqual(self.fixes()["Enigma"], (1, ""))
+        day = db.now()[:10]
+        self.fix("r1c2", title="Enigma")  # one card: Ice Wall still shows 3; Enigma gains one copy
+        self.assertEqual(self.fixes()["Enigma"], (1, f"One pocket was changed to Enigma on {day}, adding 1. Your change "
+                                                     "of +1 was made before that, so it may now count twice."))
         with writing() as con:
-            batches.write_corrections(con, self.name, {"Ice Wall": 0}, "")
+            batches.write_corrections(con, self.name, {"Ice Wall": 0}, "", keep=["Enigma"])
         self.fix("r1c1", title="Enigma")
-        self.assertEqual(self.fixes()["Enigma"], (1, f"A pocket holding 3 cards was changed to Enigma on {db.now()[:10]}. "
-                                                     "Your change of +1 was made before that, so it may now count twice."))
+        self.assertEqual(self.fixes()["Enigma"], (1, f"One pocket was changed to Enigma on {day}, adding 3. Your change "
+                                                     "of +1 was made before that, so it may now count twice."))
         self.assertEqual(self.copies(), {"Enigma": (1 + 3 + 1, 2), "Hedge Fund": (1, 1)})
+
+    def test_a_one_card_pocket_moved_off_a_title_is_checked_too(self):
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Hedge Fund": -1}, "traded")
+        with self.assertRaises(ValueError) as e:
+            self.fix("r1c3", title="Enigma")
+        self.assertEqual(str(e.exception), "Hedge Fund's change of -1 would take off more copies than the photos show "
+                                           "once this pocket holds Enigma (0). Change that correction first.")
+        self.assertEqual(self.copies(), {"Ice Wall": (2, 2)})  # Hedge Fund: 1 - 1
+
+    def test_a_confirmed_pocket_marks_its_titles_corrections_whatever_the_batch_number(self):
+        with writing() as con:
+            con.execute("UPDATE pockets SET read_state = 'review', title = '', read_title = 'Hedge Fund' "
+                        "WHERE batch = ? AND pos IN ('r1c3', 'r1c4')", (self.slug,))
+            db.count_pockets(con, self.slug)
+            batches.write_corrections(con, self.name, {"Hedge Fund": 1}, "the photos missed it")
+        day = db.now()[:10]
+        for pos, per in (("r1c3", 1), ("r1c4", 2)):
+            batches.set_pocket_cards(self.name, per)
+            with writing() as con:
+                batches.write_corrections(con, self.name, {}, "", keep=["Hedge Fund"])
+            self.assertEqual(self.fix(pos, title="Hedge Fund"), True)  # Confirm
+            self.assertEqual(self.fixes()["Hedge Fund"], (1, f"Hedge Fund in one pocket was confirmed on {day}, adding "
+                                                             f"{per}. Your change of +1 was made before that, so it may "
+                                                             "now count twice."))
 
     def test_counts_out_of_step_give_a_message_not_a_crash(self):
         with writing() as con:
             con.execute("DELETE FROM batch_cards WHERE batch = ?", (self.slug,))
             batches.write_corrections(con, self.name, {"Ice Wall": 1}, "")
-        self.assertEqual(self.fix("r1c1", cards=2), True)
+        self.assertEqual(self.fix("r1c1", cards=3), True)
+        with writing() as con:
+            con.execute("DELETE FROM batch_cards WHERE batch = ?", (self.slug,))
+        self.assertEqual(self.fix("r1c1", cards=None), True)  # 3 to 1, a positive correction and no row: no "photos show -2"
+        self.assertEqual(self.pocket("r1c1")["cards"], None)
 
 
 class OwnedTest(unittest.TestCase):

@@ -225,11 +225,18 @@ function showView() {
   if (S) dirty();
   scrollTo(0, 0);
 }
-let shownHash = location.hash;   // the address showView last drew: going back to it keeps unsaved pocket changes in view
+/* Leaving the Review screen with unsaved pocket changes is undone, not overwritten: each entry of the page's history
+   carries its place (state.n), so a blocked Back goes forward one, a blocked Forward back one, and a blocked new
+   address back one; the history stays as the browser has it. */
+let shownHash = location.hash, hIdx = history.state && Number.isInteger(history.state.n) ? history.state.n : 0, undoing = false;
+history.replaceState({ ...(history.state || {}), n: hIdx }, "");
 window.addEventListener("hashchange", () => {
+  if (undoing) { undoing = false; if (location.hash === shownHash) return; }   // back where it was
+  const n = history.state && Number.isInteger(history.state.n) ? history.state.n : null;   // null: a new entry
   const stay = shownHash.startsWith("#batch/") && shownHash.split("/").slice(0, 2).join("/") === location.hash.split("/").slice(0, 2).join("/")
     && rtab() === "photos";
-  if (!stay && pHold()) { history.replaceState(null, "", shownHash); return; }
+  if (!stay && pHold()) { undoing = true; history.go(n !== null && n < hIdx ? 1 : -1); return; }
+  if (n === null) { hIdx += 1; history.replaceState({ ...(history.state || {}), n: hIdx }, ""); } else hIdx = n;
   shownHash = location.hash; showView();
 });
 
@@ -736,7 +743,7 @@ function renderPhotos() {
   $("pprev").disabled = editing || pIdx === 0; $("pnext").disabled = editing || pIdx === photos.length - 1;
   if (editing) { drawGrid(); renderGbar(); }
   fitPhoto();
-  const img = $("pimg"); if (img && !img.complete) img.onload = () => { if (pSel) renderPanel(); };
+  const img = $("pimg"); if (img && !img.complete) img.onload = () => { if (pSel) { if (pDirty()) placePanel(); else renderPanel(); } };   // unsaved changes stay
   renderPanel();
 }
 
@@ -884,7 +891,8 @@ async function lookUpPrintings(title) {
   PH.printings[title] = j.printings || [];
   const box = $("pp-title");
   if (box && box.value.trim() === title) {
-    $("pp-print").innerHTML = printingOptions(title, j.printings.length === 1 ? j.printings[0].code : "");
+    const k = pSel && PH.photos[pIdx].pockets.find((x) => x.pos === pSel), saved = k && k.title === title ? k.printing : "";
+    $("pp-print").innerHTML = printingOptions(title, saved || (j.printings.length === 1 ? j.printings[0].code : ""));
     if (PF && PF.title === title && PF.printing === "") PF.printing = $("pp-print").value;   // the list came in: not a change of yours
   }
 }
@@ -958,7 +966,7 @@ $("ppanel").addEventListener("click", (e) => {
     return zoomAt(PZ.z * (b.dataset.z === "in" ? 1.6 : 1 / 1.6));
   }
   if (act === "close") return closePanel();
-  if (act === "todo") { pTodo = true; return choose(pIdx, null); }
+  if (act === "todo") { if (pHold()) return; pTodo = true; return choose(pIdx, null); }
   if (act === "usecrop") {   // fill in the close-up's card; Save keeps it
     $("pp-title").value = b.dataset.title; $("pp-title").dispatchEvent(new Event("input", { bubbles: true }));
     $("pp-msg").textContent = "Unsaved changes: press Save to keep it."; return;
@@ -972,9 +980,10 @@ $("ppanel").addEventListener("click", (e) => {
   if (act === "save") {
     const title = $("pp-title").value.trim();
     if (title && CARDLIST && CARDLIST.length && !CARD_BY[title]) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = `There's no card called “${title}”. Pick one from the list as you type.`; return; }
-    // cards changed alone: only they go, so the pocket's card stays the reading's (not a hand fix)
-    const cards = pformNow().cards, newCards = pChanged(["cards"]);
-    if (newCards && !pChanged(["title", "printing", "note"])) return savePocket({ cards });
+    // cards changed alone: only they go, so the pocket's card stays the reading's (not a hand fix); a pocket to check
+    // is confirmed as shown too. An emptied pocket has no cards to send.
+    const cards = pformNow().cards, newCards = pChanged(["cards"]) && !!title;
+    if (newCards && !PF.confirm && !pChanged(["title", "printing", "note"])) return savePocket({ cards });
     return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value, ...(newCards ? { cards } : {}) });
   }
 });

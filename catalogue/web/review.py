@@ -232,8 +232,9 @@ def write_pocket(con, name, body):
     to go back to the reading; and/or {cards}: how many copies it holds (1 to 4), or null for the batch's cards per
     pocket. Cards alone leave what it holds as it is (not a hand fix); a fix keeps its cards while it still holds a
     counted card. The batch's counts follow. A change that takes copies from a title is refused while that title's
-    correction would then take off more than the photos show; one that gives a title more copies than one marks its
-    positive corrections to check. Returns True when the counts changed (decks need rebuilding)."""
+    correction would then take off more than the photos show; one that newly counts a pocket for a title marks that
+    title's positive corrections to check, as a new reading showing more does. Returns True when the counts changed
+    (decks need rebuilding)."""
     s = processed_batch(con, name)
     photo, pos = str(body.get("photo") or ""), str(body.get("pos") or "")
     row = con.execute("SELECT * FROM pockets WHERE batch = ? AND photo = ? AND pos = ?", (s, photo, pos)).fetchone()
@@ -282,20 +283,22 @@ def write_pocket(con, name, body):
     recount = bool(was) and was == now_ and held(before) != held(new)  # the same card, a different number of copies
     moved = was != now_  # another card, or none: its copies leave one title (and join another)
     flagged = []
-    if recount or (moved and was and held(before) > 1):
+    if recount or (moved and was):
         net = con.execute("SELECT SUM(change) FROM corrections WHERE batch = ? AND title = ?", (s, was)).fetchone()[0]
-        shown = next((r["copies"] for r in db.batch_copies(con, s) if r["title"] == was), 0) - held(before) + (
-            held(new) if recount else 0)
-        if net and net + shown < 0:
+        had = next((r["copies"] for r in db.batch_copies(con, s) if r["title"] == was), None)
+        shown = max(0, (had or 0) - held(before) + (held(new) if recount else 0))
+        if net and had is not None and net + shown < 0:  # counts out of step (no row): nothing to check against
             how = (f"with {held(new)} in this pocket" if recount else
                    f"once this pocket holds {now_}" if now_ else "once this pocket is empty")
             raise ValueError(f"{was}'s change of {net:+d} would take off more copies than the photos show {how} "
                              f"({shown}). Change that correction first.")
     if recount:
         flagged = db.flag_for_pocket(con, s, was, held(before), held(new))
-    elif moved and now_ and held(new) > 1:
-        flagged = db.mark_positive(con, s, [now_], f"A pocket holding {held(new)} cards was changed to {now_} on "
-                                                   f"{db.now()[:10]}.", True)
+    elif moved and now_:  # a pocket newly counted for a title adds its copies: as a new reading showing more does
+        day, n = db.now()[:10], held(new)
+        what = (f"{now_} in one pocket was confirmed on {day}, adding {n}." if not was and row["read_state"] == "review"
+                else f"One pocket was changed to {now_} on {day}, adding {n}.")
+        flagged = db.mark_positive(con, s, [now_], what, True)
     con.execute("UPDATE pockets SET fixed = ?, title = ?, printing = ?, note = ?, cards = ?, updated_at = ? "
                 "WHERE batch = ? AND photo = ? AND pos = ?",
                 (new["fixed"], new["title"], new["printing"], new["note"], new["cards"], db.now(), s, photo, pos))
