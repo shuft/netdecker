@@ -241,7 +241,7 @@ const nPhotos = (n) => `${n} photo${n === 1 ? "" : "s"}`;
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
 
 function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its name and the rows to fill in
-  if (!f) return;
+  if (!f || upDone) return;   // a zip uploaded already, what follows it not saved: that one stays
   if (!/\.zip$/i.test(f.name)) { ($("updlg").open ? dlgMsg : upMsg)(`${f.name} isn't a .zip file.`, "err"); return; }
   file = f; upMsg(""); dlgMsg("");
   $("uptitle").textContent = `Import ${f.name}`; $("uptitle").title = f.name; $("fsize").textContent = fmtSize(f.size);
@@ -255,6 +255,7 @@ function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its
 }
 function resetUpload() { file = null; $("zip").value = ""; if ($("updlg").open) $("updlg").close(); }
 function upMsg(text, cls) { $("upmsg").className = "msgline" + (cls ? " " + cls : ""); $("upmsg").textContent = text; }
+function histMsg(text, cls) { $("histmsg").className = "msgline lead" + (cls ? " " + cls : ""); $("histmsg").textContent = text; }   // Import history's line
 function dlgMsg(text, cls) { $("umsg").className = "msg" + (cls ? " " + cls : ""); $("umsg").textContent = text; }
 function setUploading(on) {
   sending = on;
@@ -270,7 +271,13 @@ $("updlg").addEventListener("cancel", (e) => {   // Esc: not while the zip is on
 });
 $("updlg").addEventListener("close", () => {
   if (sending) $("updlg").showModal();   // a second Esc can close it without asking: the upload goes on, so it stays shown
-  else { file = null; $("zip").value = ""; if (upDone) { upDone = null; loadBatches(); } }   // closed after a failed save: the photos stay
+  else {
+    file = null; $("zip").value = "";
+    if (upDone) {   // closed after a failed save: the photos stay
+      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The cards in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
+      upDone = null; loadBatches();
+    }
+  }
 });
 // drag and drop anywhere on the Add cards view; never let the browser open the file instead
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
@@ -305,11 +312,11 @@ function upload(andProcess) {
 async function afterUpload(andProcess) {   // the zip is in: cards per pocket (kept for the first reading), then the reading or the hints
   const { name, photos, skipped } = upDone;
   if (upCards !== 1) {
-    setUploading(true);
+    setUploading(true); $("uptext").textContent = "Saving cards in each pocket…";
     const r = await savePocketCards(name, upCards);
     setUploading(false);
     if (!r.ok) {   // the pop-up stays, the reading not started; its buttons try again without uploading again
-      $("uprog").hidden = true; $("zipname").disabled = true;
+      $("uprog").hidden = true; $("zipname").disabled = $("change").disabled = true;   // the photos are in, under that name
       dlgMsg(`${nPhotos(photos)} uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
       return;
     }
@@ -399,13 +406,18 @@ function drawHintDlg(focus) {   // the batch's Edit pop-up: side, cards per pock
 async function hintDlgSave(run) {
   const btns = ["hcancel", "hsave", "hrun"].map($); btns.forEach((x) => { x.disabled = true; });
   let r = { ok: true };
+  let marked = [];
   if (editing.cards !== editing.savedCards) {   // cards per pocket first, so a reading started next counts with it
     r = await savePocketCards(editing.name, editing.cards);
-    if (r.ok) editing.savedCards = editing.cards;
+    if (r.ok) {   // saved, even if what follows fails: reopening shows it
+      editing.savedCards = r.pocket_cards; marked = r.marked;
+      const b = B.find((x) => x.name === editing.name); if (b) b.pocket_cards = r.pocket_cards;
+    }
   }
   if (r.ok) r = run ? await startProcess(editing.name, editing.side, editing.hints) : await saveHints(editing.name, editing.side, editing.hints);
   btns.forEach((x) => { x.disabled = false; });
   if (!r.ok) { $("hmsg").className = "msg err"; $("hmsg").textContent = r.error; return; }
+  if (marked.length) histMsg(`${marked.length} of your changes to ${editing.name} ${marked.length === 1 ? "needs" : "need"} checking: see Review.`);
   editing = null; $("hdlg").close(); loadBatches();
 }
 $("hsave").onclick = () => hintDlgSave(false);
@@ -461,7 +473,7 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
     load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
     CARDLIST = null;
   }
-  return { ok: true };
+  return { ok: true, pocket_cards: j.pocket_cards, marked: j.corrections_to_review || [] };   // marked: titles to check
 }
 
 const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
@@ -535,6 +547,7 @@ $("batches").addEventListener("click", async (e) => {
   const card = btn.closest(".bcard"), name = card.dataset.name, act = btn.dataset.act;
   if (act === "fix") { location.hash = "#batch/" + encodeURIComponent(name); return; }
   if (act === "hints") { const b = B.find((x) => x.name === name);
+    histMsg("");
     editing = { name, side: b.side, hints: JSON.parse(JSON.stringify(b.hints || {})), cards: b.pocket_cards || 1, savedCards: b.pocket_cards || 1 };
     $("hmsg").textContent = ""; drawHintDlg(); $("hdlg").showModal(); return; }
   if (act === "delete") { confirming = name; return loadBatches(); }

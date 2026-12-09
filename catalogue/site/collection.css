@@ -271,6 +271,7 @@ main.wide { max-width: 1480px; }
 .ppanel h3.later { margin-top: 6px; }
 .precheck .pact { margin: 0; }
 .msgline.lead { margin-top: 0; }
+#histmsg:not(:empty) { margin-bottom: 10px; }
 /* A card's faction dot, from its data-f (neutral, or no faction: grey). */
 .dotf { background: var(--muted); }
 .dotf[data-f="anarch"] { background: #f07a45; } .dotf[data-f="criminal"] { background: #5b8def; }

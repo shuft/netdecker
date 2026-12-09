@@ -155,6 +155,19 @@ class ImportTest(unittest.TestCase):
         review = self.con.execute("SELECT review FROM corrections").fetchone()[0]
         self.assertIn("may now count twice", review)
 
+    def test_a_new_reading_keeps_a_note_already_there(self):
+        write_reading(self.slug, {"P1": {"r1c1": "Hedge Fund"}})
+        with self.con:
+            db.import_batch(self.con, self.slug)
+            self.con.execute("INSERT INTO corrections (batch, title, change, note, review) "
+                             "VALUES (?, 'Hedge Fund', 1, '', 'Cards per pocket changed from 1 to 2.')", (self.slug,))
+        write_reading(self.slug, {"P1": {"r1c1": "Hedge Fund", "r1c2": "Hedge Fund"}})  # the photos now show more
+        with self.con:
+            db.import_batch(self.con, self.slug)
+        review = self.con.execute("SELECT review FROM corrections").fetchone()[0]
+        self.assertRegex(review, r"^Cards per pocket changed from 1 to 2\. Read again on \d{4}-\d\d-\d\d: the photos now "
+                                 r"show 2 \(before: 1\)\. Your change of \+1 was made before that, so it may now count twice\.$")
+
     def test_pockets_that_dont_add_up_are_refused(self):
         write_reading(self.slug, {"P1": {"r1c1": "Hedge Fund"}})
         with open(paths.RUNS / self.slug / f"{self.slug}-collection.csv", "a", newline="") as fh:
