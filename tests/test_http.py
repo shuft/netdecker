@@ -1,9 +1,10 @@
 """The server's HTTP side: who it answers, what it refuses, how it reports errors, its limits, and the saved AI key.
 Optional HTTPS. Each server runs on a data folder of its own (support.Server): nothing of yours is read or changed."""
-import re, shutil, socket, ssl, subprocess, tempfile, time, unittest
+import re, shutil, socket, ssl, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 import support
+from test_store import write_reading
 
 
 class ServerTest(unittest.TestCase):
@@ -85,6 +86,23 @@ class ServerTest(unittest.TestCase):
         status, _, j = self.srv.post("/api/batches/Pocket%20Batch/pocket-cards", {"cards": 9})
         self.assertEqual((status, j["error"]), (400, "cards per pocket: a whole number from 1 to 4"))
         self.assertEqual(self.srv.post("/api/batches/Nope/pocket-cards", {"cards": 2})[0], 400)
+
+    def test_one_pockets_cards(self):
+        write_reading("own-cards", {"P1": {"r1c1": "Ice Wall", "r1c2": ""}}, runs=self.srv.env["NETDECKER_RUNS"])
+        subprocess.run([sys.executable, "-I", str(support.CAT / "db.py"), "import-batch", "own-cards"], env=self.srv.env,
+                       check=True, capture_output=True)
+        B, at = "/api/batches/own-cards", {"photo": "P1", "pos": "r1c1"}
+        j = self.srv.ok("POST", B + "/pockets", {**at, "cards": 3})
+        self.assertEqual((j["pocket"]["cards"], j["pocket"]["state"], j["rebuilt"], j["corrections"]), (3, "voted", True, {}))
+        ph = self.srv.ok("GET", B + "/photos")
+        self.assertEqual((ph["pocket_cards"], [k["cards"] for k in ph["photos"][0]["pockets"]]), (1, [3, None]))
+        self.assertEqual(self.srv.ok("GET", B + "/cards")["cards"][0]["read"], 3)
+        self.assertEqual(self.srv.ok("POST", B + "/pockets", {**at, "cards": None})["pocket"]["cards"], None)
+        for body, error in (({**at, "cards": 9}, "cards in this pocket: a whole number from 1 to 4, or null for the "
+                                                 "batch's number"),
+                            ({"photo": "P1", "pos": "r1c2", "cards": 2}, "There's no card in this pocket to count.")):
+            status, _, j = self.srv.post(B + "/pockets", body)
+            self.assertEqual((status, j["error"]), (400, error))
 
     # limits
     def test_a_big_body_is_refused_unread(self):

@@ -1,13 +1,14 @@
 """The collection database: made and upgraded, a reading imported (hand fixes kept, corrections flagged), a batch's
-cards per pocket, and what you own worked out from sets, binders and singles; the Sets and Singles pages' writes."""
+cards per pocket and one pocket's own number, and what you own worked out from sets, binders and singles; the Sets and
+Singles pages' writes."""
 import csv, json, os, shutil, sqlite3, tempfile, time, unittest
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 import support
-import db, nrdb, paths, pool
-from web import batches, collection
+import db, nrdb, paths, pool, suggest_sets
+from web import batches, collection, review
 from web.common import BUSY, reading, writing
 
 
@@ -15,10 +16,10 @@ def fresh_db():
     return db.connect(Path(tempfile.mkdtemp(dir=support.TMP)) / "t.db")
 
 
-def write_reading(slug, photos, side="corp"):
-    """A batch's reading as run-binder.sh leaves it: <slug>-pockets.json and <slug>-collection.csv.
-    photos: {photo: {pos: title or ""}}, every titled pocket voted."""
-    work = paths.RUNS / slug
+def write_reading(slug, photos, side="corp", runs=None):
+    """A batch's reading as run-binder.sh leaves it: <slug>-pockets.json and <slug>-collection.csv (in runs, else
+    paths.RUNS). photos: {photo: {pos: title or ""}}, every titled pocket voted."""
+    work = Path(runs or paths.RUNS) / slug
     work.mkdir(parents=True, exist_ok=True)
     (work / "side.txt").write_text(side + "\n")
     out, counts = {}, {}
@@ -76,10 +77,31 @@ class SchemaTest(unittest.TestCase):
         old.close()
         con = db.connect(path)
         self.assertEqual(con.execute("SELECT pocket_cards FROM batches").fetchone()[0], 1)
-        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "4")
+        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0],
+                         str(db.SCHEMA_VERSION))
         self.assertEqual(pool.collection(con)["Hedge Fund"]["copies"], 3)
         with self.assertRaises(sqlite3.IntegrityError), con:
             con.execute("UPDATE batches SET pocket_cards = 5")
+
+    def test_a_schema_4_database_gets_pockets_with_the_batch_number_and_counts_as_before(self):
+        path = Path(tempfile.mkdtemp(dir=support.TMP)) / "v4.db"
+        schema4 = db.SCHEMA.replace("\n  cards INTEGER CHECK (cards BETWEEN 1 AND 4),", "")
+        self.assertNotIn("\n  cards ", schema4)
+        old = sqlite3.connect(path)
+        old.executescript(schema4 + "INSERT INTO meta VALUES ('schema_version', '4');"
+                          "INSERT INTO batches (slug, name, imported_at, pocket_cards) VALUES ('b', 'B', '2026-01-01', 2);"
+                          "INSERT INTO pockets (batch, photo, pos, read_state, title) "
+                          "VALUES ('b', 'P1', 'r1c1', 'voted', 'Hedge Fund'), ('b', 'P1', 'r1c2', 'voted', 'Hedge Fund');"
+                          "INSERT INTO batch_cards (batch, title, pockets) VALUES ('b', 'Hedge Fund', 2);")
+        old.commit()
+        old.close()
+        con = db.connect(path)
+        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "5")
+        self.assertEqual([r[0] for r in con.execute("SELECT cards FROM pockets")], [None, None])
+        self.assertEqual(pool.collection(con)["Hedge Fund"]["copies"], 4)
+        for bad in (0, 5):
+            with self.assertRaises(sqlite3.IntegrityError), con:
+                con.execute("UPDATE pockets SET cards = ?", (bad,))
 
     def test_a_database_from_a_newer_version_is_refused(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "new.db"
@@ -181,8 +203,8 @@ class ImportTest(unittest.TestCase):
             db.import_batch(self.con, "never-read")
 
 
-class PocketCardsTest(unittest.TestCase):
-    """Cards per pocket: how many copies each counted pocket of a batch holds, set before or after it's read."""
+class BatchCase(unittest.TestCase):
+    """A batch with a photo folder, read with write_reading; what it counts, and the last change logged."""
     name, slug = "Pocket Test", "pocket-test"
 
     def setUp(self):
@@ -215,6 +237,10 @@ class PocketCardsTest(unittest.TestCase):
         with reading() as con:
             r = con.execute("SELECT action, detail FROM changes ORDER BY id DESC").fetchone()
         return r["action"], json.loads(r["detail"])
+
+
+class PocketCardsTest(BatchCase):
+    """Cards per pocket: how many copies each counted pocket of a batch holds, set before or after it's read."""
 
     def test_one_card_per_pocket_unless_set(self):
         self.assertEqual(self.listed()["pocket_cards"], 1)
@@ -342,6 +368,160 @@ class PocketCardsTest(unittest.TestCase):
         finally:
             BUSY.discard(self.name)
         self.assertFalse((paths.RUNS / self.slug).exists())
+
+
+class OwnPocketCardsTest(BatchCase):
+    """One pocket's own number of cards, over its batch's cards per pocket: set and cleared on the Review screen."""
+    name, slug = "Own Cards Test", "own-cards-test"
+
+    def setUp(self):
+        super().setUp()
+        self.read({"P1": {"r1c1": "Ice Wall", "r1c2": "Ice Wall", "r1c3": "Hedge Fund", "r1c4": ""}})
+
+    def fix(self, pos, **body):
+        """The Review screen's pocket fix; True when the counts changed."""
+        with writing() as con:
+            return review.write_pocket(con, self.name, {"photo": "P1", "pos": pos, **body})
+
+    def pocket(self, pos):
+        return next(k for ph in review.batch_photos(self.name)["photos"] for k in ph["pockets"] if k["pos"] == pos)
+
+    def fixes(self):
+        with reading() as con:
+            return {r["title"]: (r["change"], r["review"]) for r in con.execute("SELECT * FROM corrections")}
+
+    def test_a_pocket_holds_the_batch_number_until_set_and_cleared(self):
+        self.assertEqual({self.pocket(p)["cards"] for p in ("r1c1", "r1c2", "r1c3", "r1c4")}, {None})
+        self.assertEqual(self.fix("r1c1", cards=3), True)
+        self.assertEqual(self.pocket("r1c1")["cards"], 3)
+        self.assertEqual(self.copies(), {"Ice Wall": (3 + 1, 2), "Hedge Fund": (1, 1)})
+        self.assertEqual(self.last_change(), ("pocket", {
+            "batch": self.slug, "name": self.name, "photo": "P1", "pos": "r1c1", "counts": {},
+            "before": {"fixed": 0, "title": "Ice Wall", "printing": "", "note": "", "cards": None},
+            "after": {"fixed": 0, "title": "Ice Wall", "printing": "", "note": "", "cards": 3}}))
+        self.assertEqual(self.fix("r1c1", cards=3), False)  # the same again: nothing written
+        self.assertEqual(self.fix("r1c1", cards=None), True)
+        self.assertEqual((self.pocket("r1c1")["cards"], self.copies()["Ice Wall"]), (None, (2, 2)))
+
+    def test_every_count_uses_it(self):
+        self.fix("r1c1", cards=4)
+        self.fix("r1c3", cards=2)
+        self.assertEqual(self.copies(), {"Ice Wall": (4 + 1, 2), "Hedge Fund": (2, 1)})
+        self.assertEqual({c["title"]: (c["read"], c["pockets"]) for c in batches.batch_cards(self.name)["cards"]},
+                         {"Ice Wall": (5, 2), "Hedge Fund": (2, 1)})
+        self.assertEqual(self.listed()["cards"], 7)
+        with writing() as con:
+            con.execute("INSERT INTO products (code, kind, count, name) VALUES ('core', 'pack', 1, 'Core Set')")
+        try:
+            with reading() as con:
+                self.assertEqual(cards_of(con, self.slug), {"Ice Wall": 2, "Hedge Fund": 1})  # still pockets
+                extra = suggest_sets.suggest(con, self.slug)["extra_copies"]
+            self.assertEqual([e["titles"] for e in extra], [["Ice Wall"]])  # 5 shown, the set has 3 (2 pockets x 1)
+        finally:
+            with writing() as con:
+                con.execute("DELETE FROM products")
+        with writing() as con, self.assertRaisesRegex(ValueError, "Ice Wall: 5 read from the photos"):
+            batches.write_corrections(con, self.name, {"Ice Wall": -6}, "")
+        with mock.patch("builtins.print") as out, reading() as con:
+            db.report(con)
+        self.assertIn("collection: 7 cards in 3 pockets", out.call_args_list[0].args[0])
+
+    def test_the_batch_number_leaves_a_pocket_with_its_own_alone(self):
+        self.fix("r1c1", cards=3)
+        self.fix("r1c3", cards=1)
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": 1, "Hedge Fund": 1}, "behind the front card")
+        out, changed = batches.set_pocket_cards(self.name, 2)
+        self.assertEqual((changed, self.pocket("r1c1")["cards"], self.pocket("r1c2")["cards"]), (True, 3, None))
+        self.assertEqual(self.copies(), {"Ice Wall": (3 + 2 + 1, 2), "Hedge Fund": (1 + 1, 1)})
+        self.assertEqual(out["corrections_to_review"], ["Ice Wall"])  # Hedge Fund's only pocket keeps its 1
+        self.assertEqual(self.fixes()["Hedge Fund"], (1, ""))
+
+    def test_lowering_the_batch_number_checks_the_real_copies(self):
+        batches.set_pocket_cards(self.name, 2)
+        self.fix("r1c1", cards=3)  # Ice Wall: 3 + 2
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": -4}, "four traded")
+        self.assertEqual(batches.set_pocket_cards(self.name, 1)[1], True)  # 3 + 1 - 4: fits (pockets x 1 wouldn't)
+        self.assertEqual(self.copies(), {"Hedge Fund": (1, 1)})
+        batches.set_pocket_cards(self.name, 2)
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": -5}, "five traded")
+        with self.assertRaises(ValueError) as e:
+            batches.set_pocket_cards(self.name, 1)
+        self.assertEqual(str(e.exception), "Ice Wall's change of -5 would take off more copies than the photos show "
+                                           "at 1 per pocket (4). Change those corrections first.")
+        with self.assertRaises(ValueError) as e:  # nor may the pocket's own number take off what a fix needs
+            self.fix("r1c1", cards=2)
+        self.assertEqual(str(e.exception), "Ice Wall's change of -5 would take off more copies than the photos show "
+                                           "with 2 in this pocket (4). Change that correction first.")
+        self.assertEqual(self.pocket("r1c1")["cards"], 3)
+
+    def test_a_title_fix_keeps_the_number_and_the_number_alone_isnt_a_title_fix(self):
+        self.fix("r1c1", cards=3)
+        k = self.pocket("r1c1")
+        self.assertEqual((k["state"], k["title"], k["counted"]), ("voted", "Ice Wall", True))  # still the reading's
+        self.assertEqual(self.fix("r1c1", title="Enigma"), True)
+        k = self.pocket("r1c1")
+        self.assertEqual((k["state"], k["title"], k["cards"]), ("fixed", "Enigma", 3))
+        self.assertEqual(self.copies(), {"Ice Wall": (1, 1), "Enigma": (3, 1), "Hedge Fund": (1, 1)})
+        self.fix("r1c1", revert=True)
+        self.assertEqual((self.pocket("r1c1")["state"], self.pocket("r1c1")["cards"]), ("voted", 3))
+        self.fix("r1c1", title="")  # no card: nothing left for its number to count
+        self.assertEqual(self.pocket("r1c1")["cards"], None)
+        self.fix("r1c1", title="Ice Wall")
+        self.assertEqual(self.copies()["Ice Wall"], (2, 2))
+        self.fix("r1c2", title="Ice Wall", note="checked", cards=2)  # both at once
+        self.assertEqual((self.pocket("r1c2")["state"], self.pocket("r1c2")["cards"]), ("fixed", 2))
+
+    def test_refused_out_of_range_while_reading_and_with_no_counted_card(self):
+        for bad in (0, 5, "2", 2.0, True):
+            with self.assertRaisesRegex(ValueError, "cards in this pocket: a whole number from 1 to 4", msg=repr(bad)):
+                self.fix("r1c1", cards=bad)
+        with self.assertRaisesRegex(ValueError, "^There's no card in this pocket to count.$"):
+            self.fix("r1c4", cards=2)
+        with writing() as con:
+            con.execute("UPDATE pockets SET read_state = 'review', title = '' WHERE pos = 'r1c3'")
+        with self.assertRaisesRegex(ValueError, "still to check: confirm it first"):
+            self.fix("r1c3", cards=2)
+        BUSY.add(self.name)
+        try:
+            with self.assertRaisesRegex(ValueError, "being read"):
+                self.fix("r1c1", cards=2)
+        finally:
+            BUSY.discard(self.name)
+        with reading() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM pockets WHERE cards IS NOT NULL").fetchone()[0], 0)
+
+    def test_a_change_marks_that_titles_positive_corrections_for_review(self):
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": 2, "Hedge Fund": 1}, "behind the front card")
+            con.execute("UPDATE corrections SET review = 'Read again earlier.' WHERE title = 'Ice Wall'")
+        self.fix("r1c1", cards=1)  # the batch's number already: no more copies, nothing marked
+        self.assertEqual(self.fixes()["Ice Wall"], (2, "Read again earlier."))
+        self.fix("r1c1", cards=3)
+        day = db.now()[:10]
+        self.assertEqual(self.fixes(), {
+            "Ice Wall": (2, f"Read again earlier. Cards in one Ice Wall pocket changed from 1 to 3 on {day}. Your change "
+                            "of +2 was made before that, so it may now count twice."),
+            "Hedge Fund": (1, "")})
+        self.assertEqual(self.last_change()[1]["corrections_to_review"], ["Ice Wall"])
+        with writing() as con:
+            batches.write_corrections(con, self.name, {}, "", keep=["Ice Wall"])
+        self.fix("r1c1", cards=None)  # fewer
+        self.assertEqual(self.fixes()["Ice Wall"][1], f"Cards in one Ice Wall pocket changed from 3 to 1 on {day}. Your "
+                                                      "change of +2 was made before that, so check it still adds the "
+                                                      "copies you meant.")
+
+    def test_a_new_reading_keeps_the_number_only_for_the_same_card(self):
+        self.fix("r1c1", cards=3)
+        self.fix("r1c3", cards=2)
+        self.fix("r1c2", title="Ice Wall", cards=4)  # a hand fix: kept, and its number with it
+        self.read({"P1": {"r1c1": "Ice Wall", "r1c2": "Enigma", "r1c3": "Enigma", "r1c4": ""}})
+        self.assertEqual([self.pocket(p)["cards"] for p in ("r1c1", "r1c2", "r1c3")], [3, 4, None])
+        self.assertEqual(self.copies(), {"Ice Wall": (3 + 4, 2), "Enigma": (1, 1)})
+        action, detail = self.last_change()
+        self.assertEqual((action, detail["own_cards_kept"], detail["own_cards_dropped"]), ("import-batch", 2, 1))
 
 
 class OwnedTest(unittest.TestCase):

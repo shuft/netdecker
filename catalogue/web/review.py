@@ -32,7 +32,7 @@ def printings_of(title):
 def batch_photos(name):
     """A read batch's photos, each with its grid and its pockets (the reading, and any hand fix), the printings of
     every title they mention, the batch's title corrections (the Cards tab), which count on top, and its cards per
-    pocket."""
+    pocket. A pocket's cards: its own number of cards, or None when it holds the batch's number."""
     with reading() as con:
         s = processed_batch(con, name)
         per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
@@ -49,7 +49,7 @@ def batch_photos(name):
             "pos": r["pos"], "box": json.loads(r["box"]) if r["box"] else None, "state": state,
             "title": r["title"], "printing": r["printing"], "flag": r["flag"], "note": r["note"], "reads": reads,
             "read_state": r["read_state"], "read_title": r["read_title"], "read_printing": r["read_printing"],
-            "counted": bool(r["title"]) and (bool(r["fixed"]) or r["read_state"] == "voted")})
+            "cards": r["cards"], "counted": bool(r["title"]) and (bool(r["fixed"]) or r["read_state"] == "voted")})
         titles |= {r["title"], r["read_title"]} | {x.get("title") or "" for x in reads}
     jpeg = paths.RUNS / s / "jpeg"
     out = []
@@ -229,18 +229,27 @@ def photo_file(name, photo, width=None, turn=0):
 
 def write_pocket(con, name, body):
     """Fix what one pocket holds: {photo, pos, title ("" for no card), printing, note}, or {photo, pos, revert: true}
-    to go back to the reading. The batch's counts follow. Returns True when they changed (decks need rebuilding)."""
+    to go back to the reading; and/or {cards}: how many copies it holds (1 to 4), or null for the batch's cards per
+    pocket. Cards alone leave what it holds as it is (not a hand fix); a fix keeps its cards while it still holds a
+    counted card. The batch's counts follow. Returns True when they changed (decks need rebuilding)."""
     s = processed_batch(con, name)
     photo, pos = str(body.get("photo") or ""), str(body.get("pos") or "")
     row = con.execute("SELECT * FROM pockets WHERE batch = ? AND photo = ? AND pos = ?", (s, photo, pos)).fetchone()
     if not row:
         raise ValueError(f"no pocket {pos!r} on {photo!r}")
-    keys = ("fixed", "title", "printing", "note")
+    keys = ("fixed", "title", "printing", "note", "cards")
     before = {k: row[k] for k in keys}
+    new = dict(before)
+    if "cards" in body:
+        cards = body["cards"]
+        if cards is not None and (type(cards) is not int or cards not in db.POCKET_CARDS):
+            raise ValueError("cards in this pocket: a whole number from 1 to 4, or null for the batch's number")
+        if name in BUSY:
+            raise ValueError(f"{name!r} is being read; wait for it to finish")
     if body.get("revert"):
-        new = {"fixed": 0, "title": row["read_title"] if row["read_state"] == "voted" else "",
-               "printing": row["read_printing"], "note": ""}
-    else:
+        new.update(fixed=0, title=row["read_title"] if row["read_state"] == "voted" else "",
+                   printing=row["read_printing"], note="")
+    elif {"title", "printing", "note"} & set(body) or "cards" not in body:
         title = " ".join(str(body.get("title") or "").split())
         if title and title not in nrdb.latest():
             raise ValueError(f"no card titled {title!r}")
@@ -253,17 +262,36 @@ def write_pocket(con, name, body):
         note = " ".join(str(body.get("note") or "").split())
         if len(note) > 200:
             raise ValueError("note: 200 characters at most")
-        new = {"fixed": 1, "title": title, "printing": printing, "note": note}
+        new.update(fixed=1, title=title, printing=printing, note=note)
+    counted = lambda x: bool(x["title"]) and (bool(x["fixed"]) or row["read_state"] == "voted")  # noqa: E731
+    if "cards" in body:
+        if not counted(new):
+            raise ValueError("This pocket's card is still to check: confirm it first, then set how many it holds."
+                             if row["read_state"] == "review" and not new["fixed"] else
+                             "There's no card in this pocket to count.")
+        new["cards"] = body["cards"]
+    elif not counted(new):
+        new["cards"] = None  # no counted card: nothing for a number of its own to count
     if new == before:
         return False
-    counted = lambda x, st: bool(x["title"]) and (bool(x["fixed"]) or st == "voted")  # noqa: E731
-    was, now_ = (row["title"] if counted(before, row["read_state"]) else ""), (
-        new["title"] if counted(new, row["read_state"]) else "")
-    con.execute("UPDATE pockets SET fixed = ?, title = ?, printing = ?, note = ?, updated_at = ? "
+    was, now_ = (row["title"] if counted(before) else ""), (new["title"] if counted(new) else "")
+    per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
+    held = lambda x: x["cards"] or per  # noqa: E731  (the copies a counted pocket holds)
+    recount = bool(was) and was == now_ and held(before) != held(new)  # the same card, a different number of copies
+    flagged = []
+    if recount:
+        net = con.execute("SELECT SUM(change) FROM corrections WHERE batch = ? AND title = ?", (s, was)).fetchone()[0]
+        shown = next(r["copies"] for r in db.batch_copies(con, s) if r["title"] == was) - held(before) + held(new)
+        if net and net + shown < 0:
+            raise ValueError(f"{was}'s change of {net:+d} would take off more copies than the photos show with "
+                             f"{held(new)} in this pocket ({shown}). Change that correction first.")
+        flagged = db.flag_for_pocket(con, s, was, held(before), held(new))
+    con.execute("UPDATE pockets SET fixed = ?, title = ?, printing = ?, note = ?, cards = ?, updated_at = ? "
                 "WHERE batch = ? AND photo = ? AND pos = ?",
-                (new["fixed"], new["title"], new["printing"], new["note"], db.now(), s, photo, pos))
+                (new["fixed"], new["title"], new["printing"], new["note"], new["cards"], db.now(), s, photo, pos))
     if was != now_:
         db.count_pockets(con, s)
     db.log(con, "pocket", batch=s, name=name, photo=photo, pos=pos, before=before, after=new,
-           counts={"less": was, "more": now_} if was != now_ else {})
-    return was != now_
+           counts={"less": was, "more": now_} if was != now_ else {},
+           **({"corrections_to_review": flagged} if flagged else {}))
+    return was != now_ or recount
