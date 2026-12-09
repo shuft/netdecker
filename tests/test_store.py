@@ -523,6 +523,52 @@ class OwnPocketCardsTest(BatchCase):
         action, detail = self.last_change()
         self.assertEqual((action, detail["own_cards_kept"], detail["own_cards_dropped"]), ("import-batch", 2, 1))
 
+    def test_a_grid_moved_by_hand_rebuilds_when_only_the_copies_change(self):
+        self.fix("r1c3", cards=3)  # Hedge Fund: 3
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Hedge Fund": -2}, "two traded")
+        write_reading(self.slug, {"P1": {"r1c1": "Hedge Fund", "r1c2": "Ice Wall", "r1c3": "Ice Wall", "r1c4": ""}})
+        with mock.patch.object(review, "run_step"):  # the same pockets per title, in other places
+            self.assertEqual(review.place_again(self.name, self.slug), True)
+        self.assertEqual(self.pocket("r1c3")["cards"], None)  # it holds Ice Wall now: its own number went
+        self.assertEqual(self.copies(), {"Ice Wall": (2, 2)})  # Hedge Fund: 1 - 2, kept at 0
+
+    def test_a_new_reading_that_drops_a_pockets_number_marks_a_correction_that_now_takes_off_too_much(self):
+        self.fix("r1c3", cards=3)
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Hedge Fund": -2, "Ice Wall": -1}, "traded")
+        self.read({"P1": {"r1c1": "Ice Wall", "r1c2": "Ice Wall", "r1c3": "", "r1c4": "Hedge Fund"}})
+        self.assertEqual(self.fixes(), {
+            "Hedge Fund": (-2, f"Read again on {db.now()[:10]}: the photos now show 1 (before: 3). Your change of -2 now "
+                               "takes off more than that, so check it."),
+            "Ice Wall": (-1, "")})  # the same copies as before
+        self.assertEqual(self.last_change()[1]["corrections_to_review"], ["Hedge Fund"])
+
+    def test_a_new_card_in_a_pocket_of_several_is_checked_against_both_titles(self):
+        self.fix("r1c1", cards=3)  # Ice Wall: 3 + 1
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": -2, "Enigma": 1}, "")
+        for title, how in (("Enigma", "once this pocket holds Enigma"), ("", "once this pocket is empty")):
+            with self.assertRaises(ValueError) as e:
+                self.fix("r1c1", title=title)
+            self.assertEqual(str(e.exception), f"Ice Wall's change of -2 would take off more copies than the photos "
+                                               f"show {how} (1). Change that correction first.")
+        self.assertEqual(self.pocket("r1c1")["title"], "Ice Wall")
+        self.fix("r1c2", title="Enigma")  # one card: Ice Wall still shows 3, and Enigma gains one copy
+        self.assertEqual(self.fixes()["Enigma"], (1, ""))
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": 0}, "")
+        self.fix("r1c1", title="Enigma")
+        self.assertEqual(self.fixes()["Enigma"], (1, f"A pocket holding 3 cards was changed to Enigma on {db.now()[:10]}. "
+                                                     "Your change of +1 was made before that, so it may now count twice."))
+        self.assertEqual(self.copies(), {"Enigma": (1 + 3 + 1, 2), "Hedge Fund": (1, 1)})
+
+    def test_counts_out_of_step_give_a_message_not_a_crash(self):
+        with writing() as con:
+            con.execute("DELETE FROM batch_cards WHERE batch = ?", (self.slug,))
+            batches.write_corrections(con, self.name, {"Ice Wall": 1}, "")
+        self.assertEqual(self.fix("r1c1", cards=2), True)
+
 
 class OwnedTest(unittest.TestCase):
     """What you own: a set's cards, binder singles (titles no owned set has), singles added or taken off."""

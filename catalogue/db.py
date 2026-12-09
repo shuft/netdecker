@@ -272,6 +272,7 @@ def import_batch(con, batch_slug, name=None):
                  batch_slug)
     own = rows(con, f"SELECT photo, pos, title, cards FROM pockets WHERE batch = ? AND cards IS NOT NULL AND {COUNTED}",
                batch_slug)
+    held = {r["title"]: r["copies"] for r in batch_copies(con, batch_slug)}  # copies per title, before the reading
     con.execute("DELETE FROM pockets WHERE batch = ?", (batch_slug,))
     con.execute("DELETE FROM batch_photos WHERE batch = ? AND frame = ''", (batch_slug,))
     for photo, g in photos.items():
@@ -309,8 +310,7 @@ def import_batch(con, batch_slug, name=None):
                              f"({sum(got.values())} against {sum(want.values())})")
     con.execute("UPDATE batches SET imported_at = ? WHERE slug = ?", (now(), batch_slug))
     after = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
-    flagged = flag_corrections(con, batch_slug, {r["title"]: r["pockets"] for r in before},
-                               {r["title"]: r["pockets"] for r in after})
+    flagged = flag_corrections(con, batch_slug, held, {r["title"]: r["copies"] for r in batch_copies(con, batch_slug)})
     log(con, "import-batch", batch=batch_slug, before=before, after=after,
         **({"hand_fixes_kept": kept, "hand_fixes_dropped": dropped} if kept or dropped else {}),
         **({"own_cards_kept": own_kept, "own_cards_dropped": len(own) - own_kept} if own else {}),
@@ -319,17 +319,19 @@ def import_batch(con, batch_slug, name=None):
 
 
 def flag_corrections(con, batch_slug, was, now_):
-    """After a new reading: mark the batch's title corrections that may now count twice. A positive fix whose title
-    the photos now show more of (it may have been added because the photos missed it), or a negative one whose title
-    they show fewer of. Not changed by themselves: a fix can also be copies stacked behind the front card. A note
-    already there stays, the new one after it. Returns the titles marked."""
+    """After a new reading (was, now_: copies per title the photos show, before and after): mark the batch's title
+    corrections that may now count twice. A positive fix whose title the photos now show more of (it may have been
+    added because the photos missed it), or a negative one whose title they show fewer of; and a negative one that now
+    takes off more than they show. Not changed by themselves: a fix can also be copies stacked behind the front card.
+    A note already there stays, the new one after it. Returns the titles marked."""
     out = []
     for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
                          (batch_slug,)).fetchall():
         a, b, net = was.get(r["title"], 0), now_.get(r["title"], 0), r["net"]
         if (net > 0 and b > a) or (net < 0 and b < a):
-            note = (f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} "
-                    f"was made before that, so it may now count twice.")
+            why = ("now takes off more than that, so check it" if b + net < 0
+                   else "was made before that, so it may now count twice")
+            note = f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} {why}."
             con.execute("UPDATE corrections SET review = CASE WHEN review = '' THEN ? ELSE review || ' ' || ? END "
                         "WHERE batch = ? AND title = ?", (note, note, batch_slug, r["title"]))
             out.append(r["title"])

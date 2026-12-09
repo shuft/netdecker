@@ -113,13 +113,13 @@ def run_step(args):
 
 
 def place_again(name, s):
-    """Vote a batch's stored reads again (its grid changed) and import the result. True when its counts changed."""
+    """Vote a batch's stored reads again (its grid changed) and import the result. True when the copies it shows
+    changed (the same pockets in other places can drop a pocket's own number of cards)."""
     work = paths.RUNS / s
     crops = ["--crops", str(work / "crop" / "read")] if (work / "crop" / "read").is_dir() else []
     run_step(["validate.py", str(work / s), *crops, *(str(work / r) for r in paths.READS)])
     with writing() as con:
-        count = lambda: {r["title"]: r["pockets"] for r in con.execute(  # noqa: E731
-            "SELECT title, pockets FROM batch_cards WHERE batch = ?", (s,))}
+        count = lambda: {r["title"]: r["copies"] for r in db.batch_copies(con, s)}  # noqa: E731
         before = count()
         db.import_batch(con, s, name)
         return count() != before
@@ -231,7 +231,9 @@ def write_pocket(con, name, body):
     """Fix what one pocket holds: {photo, pos, title ("" for no card), printing, note}, or {photo, pos, revert: true}
     to go back to the reading; and/or {cards}: how many copies it holds (1 to 4), or null for the batch's cards per
     pocket. Cards alone leave what it holds as it is (not a hand fix); a fix keeps its cards while it still holds a
-    counted card. The batch's counts follow. Returns True when they changed (decks need rebuilding)."""
+    counted card. The batch's counts follow. A change that takes copies from a title is refused while that title's
+    correction would then take off more than the photos show; one that gives a title more copies than one marks its
+    positive corrections to check. Returns True when the counts changed (decks need rebuilding)."""
     s = processed_batch(con, name)
     photo, pos = str(body.get("photo") or ""), str(body.get("pos") or "")
     row = con.execute("SELECT * FROM pockets WHERE batch = ? AND photo = ? AND pos = ?", (s, photo, pos)).fetchone()
@@ -278,14 +280,22 @@ def write_pocket(con, name, body):
     per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
     held = lambda x: x["cards"] or per  # noqa: E731  (the copies a counted pocket holds)
     recount = bool(was) and was == now_ and held(before) != held(new)  # the same card, a different number of copies
+    moved = was != now_  # another card, or none: its copies leave one title (and join another)
     flagged = []
-    if recount:
+    if recount or (moved and was and held(before) > 1):
         net = con.execute("SELECT SUM(change) FROM corrections WHERE batch = ? AND title = ?", (s, was)).fetchone()[0]
-        shown = next(r["copies"] for r in db.batch_copies(con, s) if r["title"] == was) - held(before) + held(new)
+        shown = next((r["copies"] for r in db.batch_copies(con, s) if r["title"] == was), 0) - held(before) + (
+            held(new) if recount else 0)
         if net and net + shown < 0:
-            raise ValueError(f"{was}'s change of {net:+d} would take off more copies than the photos show with "
-                             f"{held(new)} in this pocket ({shown}). Change that correction first.")
+            how = (f"with {held(new)} in this pocket" if recount else
+                   f"once this pocket holds {now_}" if now_ else "once this pocket is empty")
+            raise ValueError(f"{was}'s change of {net:+d} would take off more copies than the photos show {how} "
+                             f"({shown}). Change that correction first.")
+    if recount:
         flagged = db.flag_for_pocket(con, s, was, held(before), held(new))
+    elif moved and now_ and held(new) > 1:
+        flagged = db.mark_positive(con, s, [now_], f"A pocket holding {held(new)} cards was changed to {now_} on "
+                                                   f"{db.now()[:10]}.", True)
     con.execute("UPDATE pockets SET fixed = ?, title = ?, printing = ?, note = ?, cards = ?, updated_at = ? "
                 "WHERE batch = ? AND photo = ? AND pos = ?",
                 (new["fixed"], new["title"], new["printing"], new["note"], new["cards"], db.now(), s, photo, pos))
