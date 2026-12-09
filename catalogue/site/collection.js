@@ -237,6 +237,7 @@ let sending = false;       // a zip is on its way to the server, or what follows
 let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
+const nPhotos = (n) => `${n} photo${n === 1 ? "" : "s"}`;
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
 
 function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its name and the rows to fill in
@@ -309,7 +310,7 @@ async function afterUpload(andProcess) {   // the zip is in: cards per pocket (k
     setUploading(false);
     if (!r.ok) {   // the pop-up stays, the reading not started; its buttons try again without uploading again
       $("uprog").hidden = true; $("zipname").disabled = true;
-      dlgMsg(`${photos} photos uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
+      dlgMsg(`${nPhotos(photos)} uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
       return;
     }
   }
@@ -317,11 +318,11 @@ async function afterUpload(andProcess) {   // the zip is in: cards per pocket (k
   const more = skipped ? ` ${skipped} other file${skipped > 1 ? "s" : ""} skipped.` : "";
   if (andProcess) {
     const r = await startProcess(name, upSide, upHints);
-    upMsg(r.ok ? `${photos} photos uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${photos} photos uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
   } else {
     const r = await saveHints(name, upSide, upHints);
-    upMsg(r.ok ? `${photos} photos uploaded as “${name}”.${more} To process them, find the batch in Import history.`
-      : `${photos} photos uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Import history.`
+      : `${nPhotos(photos)} uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
   }
   await loadBatches();
 }
@@ -480,11 +481,11 @@ function batchCard(b, running) {
         ? `<p>Remove the ${b.cards} cards read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Remove cards</button></div>`
         : b.processed
-        ? `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
+        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span>
              <button class="btn" data-act="keep-cards" title="Deletes the photos; the cards stay in your collection">Keep cards</button>
              <button class="btn danger solid" data-act="drop-cards" title="Deletes the photos and takes their cards out of your collection">Delete cards too</button></div>`
-        : `<p>Delete the ${b.photos} photos in <b>${esc(b.name)}</b> for good? This can't be undone.</p>
+        : `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good? This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Delete photos</button></div>`}</div>`
       : `<div class="row"><select aria-label="Side" ${b.running || b.cards_only ? "disabled" : ""} ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${sides}</select>
         <button class="btn${b.processed ? "" : " primary"}" data-act="process" ${running || b.cards_only ? "disabled" : ""}
@@ -501,7 +502,7 @@ async function loadBatches() {
   const failed = new Set(B.filter((b) => b.failed).map((b) => b.name));
   B = j.batches.map((b) => ({ ...b, failed: failed.has(b.name) && !b.running }))
     .sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));
-  $("bcount").textContent = B.length ? `${B.length} batch${B.length === 1 ? "" : "es"} · ${B.reduce((n, b) => n + b.photos, 0)} photos` : "No batches yet.";
+  $("bcount").textContent = B.length ? `${B.length} batch${B.length === 1 ? "" : "es"} · ${nPhotos(B.reduce((n, b) => n + b.photos, 0))}` : "No batches yet.";
   $("hcount").textContent = B.length || "";
   $("batches").innerHTML = B.map((b) => batchCard(b, j.running)).join("") || `<p class="aside">No photo batches yet.</p>`;
   if (j.running && !polling) poll(j.running);
@@ -850,9 +851,9 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         <b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
         <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span></button>`).join("")}</div>` : "")
+    // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
-        <p>Before this batch was read again, you ${c.change > 0 ? `added ${c.change}` : `took off ${-c.change}`} by hand on the Cards tab.
-          The photos now show ${c.change > 0 ? "more" : "fewer"}, so your change may count twice.</p>
+        <p>${esc(c.review)}</p>
         <div class="pact"><button class="btn" data-keep="${esc(t)}">Keep my change</button><button class="btn" data-undo="${esc(t)}">Undo it</button></div></div>`).join("")}</div>` : "")
     + (items.length || rechecks.length ? "" : `<p class="hint">Nothing to check in this batch.</p>`);
   $("ppanel").hidden = false; placePanel();
