@@ -73,10 +73,15 @@ class ServerTest(unittest.TestCase):
 
     def test_cards_per_pocket_before_a_batch_is_read(self):
         (Path(self.srv.env["NETDECKER_PHOTOS"]) / "Pocket Batch").mkdir()
+        bad = Path(self.srv.env["NETDECKER_RUNS"]) / "pocket-batch" / "pocket-cards.txt"
+        bad.parent.mkdir()
+        bad.write_text("9\n")  # not 1 to 4: shown as 1, and written anew
+        listed = {b["name"]: b for b in self.srv.ok("GET", "/api/batches")["batches"]}
+        self.assertEqual(listed["Pocket Batch"]["pocket_cards"], 1)
         j = self.srv.ok("POST", "/api/batches/Pocket%20Batch/pocket-cards", {"cards": 3})
         self.assertEqual((j["name"], j["pocket_cards"], j["processed"], j["rebuilt"]), ("Pocket Batch", 3, False, False))
         listed = {b["name"]: b for b in self.srv.ok("GET", "/api/batches")["batches"]}
-        self.assertEqual(listed["Pocket Batch"]["pocket_cards"], 3)
+        self.assertEqual((listed["Pocket Batch"]["pocket_cards"], bad.read_text()), (3, "3\n"))
         status, _, j = self.srv.post("/api/batches/Pocket%20Batch/pocket-cards", {"cards": 9})
         self.assertEqual((status, j["error"]), (400, "cards per pocket: a whole number from 1 to 4"))
         self.assertEqual(self.srv.post("/api/batches/Nope/pocket-cards", {"cards": 2})[0], 400)

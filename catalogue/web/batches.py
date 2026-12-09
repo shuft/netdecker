@@ -46,7 +46,7 @@ def batches():
         r = known.pop(slug(d.name), None)
         side, hints = pending_hints(d.name, r or {})
         out.append({"name": d.name, "photos": photo_count(d), "side": side, "hints": hints,
-                    "pocket_cards": r["pocket_cards"] if r else db.pending_pocket_cards(paths.work(d.name)),
+                    "pocket_cards": r["pocket_cards"] if r else pending_pocket_cards(paths.work(d.name)),
                     "cards": r["cards"] if r else 0, "titles": r["titles"] if r else 0,
                     "added": time.strftime("%Y-%m-%d", time.localtime(d.stat().st_mtime)),
                     "processed": bool(r and r["imported_at"]), "running": d.name in BUSY,
@@ -245,11 +245,21 @@ def write_corrections(con, name, changes, note, keep=()):
     return done  # only count changes need the decks rebuilt
 
 
+def pending_pocket_cards(work):
+    """A batch's cards per pocket kept for its first import, for showing: a file that's bad counts as 1 (the import
+    itself refuses it, and setting the number again writes it anew)."""
+    try:
+        return db.pending_pocket_cards(work)
+    except ValueError:
+        return 1
+
+
 def set_pocket_cards(name, cards):
     """Set how many cards each counted pocket of a batch holds (1 to 4), at any time. Before its first reading it's
     kept in runs/<slug>/pocket-cards.txt for the import; once read, in the database (the file kept in step while the
-    work folder is there), also after its photos were removed. A change marks the batch's corrections that add
-    copies for review. Returns ({pocket_cards, was, processed, corrections_to_review}, whether the collection
+    work folder is there), also after its photos were removed. A lower number is refused while a correction would
+    then take off more copies than the photos show. A change marks the batch's corrections that add copies for
+    review, and is logged. Returns ({pocket_cards, was, processed, corrections_to_review}, whether the collection
     changed)."""
     if type(cards) is not int or cards not in db.POCKET_CARDS:
         raise ValueError("cards per pocket: a whole number from 1 to 4")
@@ -261,20 +271,37 @@ def set_pocket_cards(name, cards):
         raise ValueError(f"no photo batch named {name!r}")
     if name in BUSY:
         raise ValueError(f"{name!r} is being read; wait for it to finish")
+    keep = lambda: (work / db.POCKET_CARDS_FILE).write_text(f"{cards}\n")  # noqa: E731  (a bad file too)
     if not row:  # not read yet: for its first import
-        was = db.pending_pocket_cards(work)
+        was = pending_pocket_cards(work)
         work.mkdir(parents=True, exist_ok=True)
-        (work / db.POCKET_CARDS_FILE).write_text(f"{cards}\n")
+        if cards == was:
+            keep()
+        else:
+            with writing() as con:
+                db.log(con, "pocket-cards", batch=s, name=name, before=was, after=cards, kept_for="its first reading")
+                keep()
         return {"pocket_cards": cards, "was": was, "processed": False, "corrections_to_review": []}, False
     was, flagged = row["pocket_cards"], []
-    if cards != was:
+    if cards == was:
+        if work.is_dir():
+            keep()
+    else:
         with writing() as con:
+            short = [(r["title"], r["net"], r["pockets"] * cards) for r in con.execute(
+                "SELECT f.title, SUM(f.change) AS net, COALESCE(c.pockets, 0) AS pockets FROM corrections f "
+                "LEFT JOIN batch_cards c ON c.batch = f.batch AND c.title = f.title WHERE f.batch = ? "
+                "GROUP BY f.title ORDER BY f.title", (s,)) if r["net"] + r["pockets"] * cards < 0]
+            if short:
+                raise ValueError("; ".join(f"{t}'s change of {net:+d} would take off more copies than the photos show "
+                                           f"at {cards} per pocket ({shown})" for t, net, shown in short)
+                                 + ". Change those corrections first.")
             con.execute("UPDATE batches SET pocket_cards = ? WHERE slug = ?", (cards, s))
             flagged = db.flag_for_pocket_cards(con, s, was, cards)
             db.log(con, "pocket-cards", batch=s, name=name, before=was, after=cards,
                    **({"corrections_to_review": flagged} if flagged else {}))
             if work.is_dir():
-                (work / db.POCKET_CARDS_FILE).write_text(f"{cards}\n")
+                keep()
     return ({"pocket_cards": cards, "was": was, "processed": bool(row["imported_at"]),
              "corrections_to_review": flagged}, cards != was)
 

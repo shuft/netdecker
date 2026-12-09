@@ -33,7 +33,9 @@ def collection(con):
         checks.pop(r["title"], None)  # a person has looked at it
     out = {}
     for t, by in copies.items():
-        by = {b: max(0, k) for b, k in by.items()}  # a fix taking off more than a batch now gives (fewer per pocket)
+        # a guard: a fix can't take off more than its batch gives (write_corrections and set_pocket_cards refuse it),
+        # but a new reading that shows fewer can leave one doing so until it's changed
+        by = {b: max(0, k) for b, k in by.items()}
         n = sum(by.values())
         if n <= 0:
             continue

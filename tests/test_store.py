@@ -214,6 +214,8 @@ class PocketCardsTest(unittest.TestCase):
         self.assertEqual((out["pocket_cards"], out["was"], out["processed"], changed), (3, 1, False, False))
         self.assertEqual((paths.RUNS / self.slug / "pocket-cards.txt").read_text(), "3\n")
         self.assertEqual(self.listed()["pocket_cards"], 3)
+        self.assertEqual(self.last_change(), ("pocket-cards", {"batch": self.slug, "name": self.name, "before": 1,
+                                                               "after": 3, "kept_for": "its first reading"}))
         self.read({"P1": {"r1c1": "Hedge Fund", "r1c2": "Hedge Fund", "r1c3": "Ice Wall"}})
         self.assertEqual(self.stored(), 3)
         self.assertEqual(self.copies(), {"Hedge Fund": (6, 2), "Ice Wall": (3, 1)})
@@ -255,6 +257,55 @@ class PocketCardsTest(unittest.TestCase):
         self.assertEqual(self.listed()["to_check"], 1)
         with writing() as con, self.assertRaises(ValueError):  # the change can't take off more than the photos show
             batches.write_corrections(con, self.name, {"Ice Wall": -4}, "")
+
+    def test_lowering_is_refused_while_a_correction_would_take_off_more_than_the_photos_show(self):
+        self.read({"P1": {"r1c1": "Hedge Fund", "r1c2": "Ice Wall"}})
+        batches.set_pocket_cards(self.name, 3)
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": -2}, "two traded")
+        changes = self.last_change()
+        with self.assertRaises(ValueError) as e:
+            batches.set_pocket_cards(self.name, 1)
+        self.assertEqual(str(e.exception), "Ice Wall's change of -2 would take off more copies than the photos show "
+                                           "at 1 per pocket (1). Change those corrections first.")
+        self.assertEqual(self.stored(), 3)  # nothing changed
+        self.assertEqual((paths.RUNS / self.slug / "pocket-cards.txt").read_text(), "3\n")
+        self.assertEqual(self.last_change(), changes)
+        self.assertEqual(self.copies(), {"Hedge Fund": (3, 1), "Ice Wall": (1, 1)})
+        batches.set_pocket_cards(self.name, 2)  # it fits: 2 - 2
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Ice Wall": -1}, "one traded")
+        self.assertEqual(batches.set_pocket_cards(self.name, 1)[1], True)
+        self.assertEqual(self.copies(), {"Hedge Fund": (1, 1)})
+
+    def test_only_titles_the_photos_show_are_marked_and_a_note_already_there_stays(self):
+        self.read({"P1": {"r1c1": "Hedge Fund"}})
+        with writing() as con:
+            batches.write_corrections(con, self.name, {"Hedge Fund": 1, "Ice Wall": 1}, "")
+            con.execute("UPDATE corrections SET review = 'Read again earlier.' WHERE title = 'Hedge Fund'")
+        out, _ = batches.set_pocket_cards(self.name, 2)
+        self.assertEqual(out["corrections_to_review"], ["Hedge Fund"])  # no pocket shows Ice Wall
+        with reading() as con:
+            review = {r["title"]: r["review"] for r in con.execute("SELECT title, review FROM corrections")}
+        self.assertEqual(review["Ice Wall"], "")
+        self.assertTrue(review["Hedge Fund"].startswith("Read again earlier. Cards per pocket changed from 1 to 2"),
+                        review["Hedge Fund"])
+
+    def test_a_bad_pocket_cards_file(self):
+        f = paths.RUNS / self.slug / "pocket-cards.txt"
+        f.parent.mkdir(parents=True)
+        f.write_text("lots\n")
+        self.assertEqual(self.listed()["pocket_cards"], 1)  # the list still works
+        with self.assertRaisesRegex(ValueError, "cards per pocket must be 1 to 4, not 'lots'"):
+            self.read({"P1": {"r1c1": "Hedge Fund"}})  # the first import refuses it
+        out, _ = batches.set_pocket_cards(self.name, 2)
+        self.assertEqual((out["was"], f.read_text()), (1, "2\n"))  # written anew
+        self.read({"P1": {"r1c1": "Hedge Fund"}})
+        f.write_text("\xff\xfe")
+        self.read({"P1": {"r1c1": "Hedge Fund", "r1c2": "Hedge Fund"}})  # a new reading doesn't open it
+        self.assertEqual((self.stored(), self.listed()["pocket_cards"]), (2, 2))
+        batches.set_pocket_cards(self.name, 2)
+        self.assertEqual(f.read_text(), "2\n")
 
     def test_a_batch_whose_photos_were_removed(self):
         self.read({"P1": {"r1c1": "Hedge Fund"}})

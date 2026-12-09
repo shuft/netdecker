@@ -228,11 +228,15 @@ def read_csv(path):
 
 
 def pending_pocket_cards(work):
-    """A batch's cards per pocket as kept for its first import (runs/<slug>/pocket-cards.txt); 1 without the file."""
+    """A batch's cards per pocket as kept for its first import (runs/<slug>/pocket-cards.txt); 1 without the file.
+    ValueError if the file can't be read or doesn't hold 1 to 4."""
     f = Path(work) / POCKET_CARDS_FILE
-    n = f.read_text().strip() if f.exists() else "1"
+    try:
+        n = f.read_text().strip() if f.exists() else "1"
+    except (OSError, UnicodeDecodeError):
+        n = "(unreadable)"
     if not (n.isdigit() and int(n) in POCKET_CARDS):
-        raise ValueError(f"{f}: cards per pocket must be 1 to 4, not {n!r}")
+        raise ValueError(f"{f}: cards per pocket must be 1 to 4, not {n[:20]!r}")
     return int(n)
 
 
@@ -248,10 +252,11 @@ def import_batch(con, batch_slug, name=None):
     side = side_f.read_text().strip() if side_f.exists() else ""
     hints = json.dumps(json.loads(hints_f.read_text()) if hints_f.exists() else {}, sort_keys=True)
     before = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
+    known = con.execute("SELECT 1 FROM batches WHERE slug = ?", (batch_slug,)).fetchone()
     con.execute("INSERT INTO batches (slug, name, side, hints, pocket_cards) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT (slug) DO UPDATE SET side = excluded.side, hints = excluded.hints"
                 + (", name = excluded.name" if name else ""),
-                (batch_slug, name or batch_slug, side, hints, pending_pocket_cards(work)))
+                (batch_slug, name or batch_slug, side, hints, 1 if known else pending_pocket_cards(work)))
     run = read_csv(f)
     checks = {r["title"]: r.get("check") or "" for r in run}
     kept = dropped = 0
@@ -318,18 +323,22 @@ def flag_corrections(con, batch_slug, was, now_):
 
 
 def flag_for_pocket_cards(con, batch_slug, was, now_):
-    """After a batch's cards per pocket changed from was to now_: mark its title corrections that add copies. Most were
-    added for copies stacked behind the front card, which the new number may now count; on a lower number, each
-    counted pocket gives fewer copies. Not changed by themselves. Returns the titles marked."""
+    """After a batch's cards per pocket changed from was to now_: mark its title corrections that add copies, for titles
+    its photos show in a counted pocket (the number changes nothing for the others). Most were added for copies stacked
+    behind the front card, which the new number may now count; on a lower number, each counted pocket gives fewer
+    copies. A note already there stays, the new one after it. Not changed by themselves. Returns the titles marked."""
+    pockets = {r["title"]: r["pockets"] for r in con.execute(
+        "SELECT title, pockets FROM batch_cards WHERE batch = ?", (batch_slug,))}
     out = []
     for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
                          (batch_slug,)).fetchall():
-        if r["net"] <= 0:
+        if r["net"] <= 0 or not pockets.get(r["title"]):
             continue
         why = ("so it may now count twice" if now_ > was else "so check it still adds the copies you meant")
-        con.execute("UPDATE corrections SET review = ? WHERE batch = ? AND title = ?",
-                    (f"Cards per pocket changed from {was} to {now_} on {now()[:10]}. Your change of {r['net']:+d} "
-                     f"was made before that, {why}.", batch_slug, r["title"]))
+        note = (f"Cards per pocket changed from {was} to {now_} on {now()[:10]}. Your change of {r['net']:+d} "
+                f"was made before that, {why}.")
+        con.execute("UPDATE corrections SET review = CASE WHEN review = '' THEN ? ELSE review || ' ' || ? END "
+                    "WHERE batch = ? AND title = ?", (note, note, batch_slug, r["title"]))
         out.append(r["title"])
     return out
 
