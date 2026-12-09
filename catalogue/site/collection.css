@@ -229,7 +229,8 @@ main.wide { max-width: 1480px; }
 .pstate.fixed { background: var(--own); color: var(--accent); }
 .pstate.empty { background: var(--bg); color: var(--muted); }
 .pform { display: grid; gap: 6px; margin-bottom: 10px; }
-.pform label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pform label, .pform .label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pform .seg { justify-self: start; }
 .pform input, .pform select { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background-color: var(--field); color: var(--ink); }
 .pact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .pact .grow { flex: 1; }

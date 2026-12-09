@@ -692,11 +692,11 @@ function pocketLabel(k) {
 function renderPhotos() {
   if (!PH) return;
   const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
-  const counted = all.filter((k) => k.counted).length;
+  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold:
+  const counted = all.filter((k) => k.counted), cards = counted.reduce((n, k) => n + (k.cards || per), 0);   // each its own number, else the batch's
   const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
-  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold
-  $("rmeta").innerHTML = (per > 1 ? `${nOf(counted, "pocket")} on ${nPhotos(photos.length)} (${nOf(counted * per, "card")})`
-    : `${nOf(counted, "card")} on ${nPhotos(photos.length)}`) + " · "
+  $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nOf(cards, "card")})`
+    : `${nOf(cards, "card")} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
@@ -825,6 +825,9 @@ function renderPanel() {
     </div>
     <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what the reads found">Undo my change</button>` : ""}
       <span class="grow"></span><button class="btn primary" data-pp="save">${k.state === "review" ? "Confirm" : "Save"}</button></div>
+    ${k.counted ? `<div class="pform">${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg">${[null, 1, 2, 3, 4].map((n) =>
+      `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
+      ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}</div>` : ""}
     <div class="msgline" id="pp-msg"></div>
     </div></div>
     <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
@@ -882,6 +885,7 @@ async function savePocket(body) {
   btns.forEach((x) => { x.disabled = false; });
   if (j.error) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = j.error; return; }
   ph.pockets[ph.pockets.findIndex((x) => x.pos === j.pocket.pos)] = j.pocket;
+  PH.corrections = j.corrections || PH.corrections;   // a pocket's cards changed: a correction may be marked to check
   if (j.state) {   // the counts changed: the collection and decks were rebuilt
     const keep = { ...draft }, skeep = { ...sdraft }; load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
   }
@@ -928,6 +932,16 @@ $("ppanel").addEventListener("click", (e) => {
   if (act === "usecrop") {   // fill in the close-up's card; Save keeps it
     $("pp-title").value = b.dataset.title; $("pp-title").dispatchEvent(new Event("input", { bubbles: true }));
     $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Press Save to keep it."; return;
+  }
+  if (b.dataset.pcards !== undefined) {   // cards in this pocket: saved at once; what's typed in the form stays
+    if (b.classList.contains("on")) return;
+    const typed = [$("pp-title").value, $("pp-print").value, $("pp-note").value], pos = pSel;
+    return savePocket({ cards: +b.dataset.pcards || null }).then(() => {
+      if (pSel !== pos || !$("pp-title")) return;
+      const k = PH.photos[pIdx].pockets.find((x) => x.pos === pos);
+      if (typed[0] !== (k.title || "")) $("pp-print").innerHTML = printingOptions(typed[0], "");
+      [$("pp-title").value, $("pp-print").value, $("pp-note").value] = typed;
+    });
   }
   if (act === "revert") return savePocket({ revert: true });
   if (act === "empty") return savePocket({ title: "", printing: "", note: $("pp-note").value });
