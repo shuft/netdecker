@@ -230,26 +230,32 @@ window.addEventListener("hashchange", showView);
 /* ---------- add from photos ---------- */
 let polling = null, file = null, upSide = "", confirming = null, B = [];
 let HF = { factions: [], uses: [], own: [], narrow: false };   // what the hint fields need (from /api/batches)
-let upHints = {};          // the upload form's hints
+let upHints = {};          // the upload pop-up's hints
+let sending = false;       // a zip is on its way to the server
 let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(1) + " MB";
 
-function pickFile(f) {
+function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its name and the rows to fill in
   if (!f) return;
-  if (!/\.zip$/i.test(f.name)) { upMsg(`${f.name} isn't a .zip file.`, "err"); return; }
-  file = f; upMsg("");
+  if (!/\.zip$/i.test(f.name)) { ($("updlg").open ? dlgMsg : upMsg)(`${f.name} isn't a .zip file.`, "err"); return; }
+  file = f; upMsg(""); dlgMsg("");
+  $("uptitle").textContent = `Import ${f.name}`;
   $("fname").textContent = f.name; $("fsize").textContent = fmtSize(f.size);
   const base = f.name.replace(/\.zip$/i, "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   $("zipname").value = /^[A-Za-z0-9]/.test(base) ? base : `New ${today}`;
-  $("pick").hidden = true; $("chosen").hidden = false; $("uprog").hidden = true;
+  $("uprog").hidden = true;
   upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); drawUpHints();
-  setUploading(false); $("zipname").focus(); $("zipname").select();
+  setUploading(false);
+  if (!$("updlg").open) $("updlg").showModal();
+  $("zipname").focus(); $("zipname").select();
 }
-function resetUpload() { file = null; $("zip").value = ""; $("pick").hidden = false; $("chosen").hidden = true; }
+function resetUpload() { file = null; $("zip").value = ""; if ($("updlg").open) $("updlg").close(); }
 function upMsg(text, cls) { $("upmsg").className = "msgline" + (cls ? " " + cls : ""); $("upmsg").textContent = text; }
+function dlgMsg(text, cls) { $("umsg").className = "msg" + (cls ? " " + cls : ""); $("umsg").textContent = text; }
 function setUploading(on) {
+  sending = on;
   for (const id of ["cancel", "uponly", "upgo", "change", "zipname"]) $(id).disabled = on;
   $("uphints").querySelectorAll("input, button").forEach((x) => { x.disabled = on; });
 }
@@ -257,9 +263,13 @@ function setUploading(on) {
 $("choose").onclick = $("change").onclick = () => $("zip").click();
 $("zip").onchange = () => pickFile($("zip").files[0]);
 $("cancel").onclick = () => { resetUpload(); upMsg(""); };
-$("upside").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; upSide = b.dataset.side;
-  $("upside").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-  keepSide(upHints, upSide); drawUpHints(); };
+$("updlg").addEventListener("cancel", (e) => {   // Esc: not while the zip is on its way
+  if (sending) { e.preventDefault(); dlgMsg("Still uploading: wait for it to finish.", "err"); }
+});
+$("updlg").addEventListener("close", () => {
+  if (sending) $("updlg").showModal();   // a second Esc can close it without asking: the upload goes on, so it stays shown
+  else { file = null; $("zip").value = ""; }
+});
 // drag and drop anywhere on the Add cards view; never let the browser open the file instead
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
 $("view-add").addEventListener("dragover", () => {   // a zip dragged over Import history: show the drop zone
@@ -267,21 +277,22 @@ $("view-add").addEventListener("dragover", () => {   // a zip dragged over Impor
   $("drop").classList.add("over");
 });
 $("view-add").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("view-add").contains(e.relatedTarget)) $("drop").classList.remove("over"); });
-$("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (!$("uprog").hidden && $("cancel").disabled) return; pickFile(e.dataTransfer.files[0]); });
+$("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (sending) return; pickFile(e.dataTransfer.files[0]); });
 
 function upload(andProcess) {
   const name = $("zipname").value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { upMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
-  if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { upMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { dlgMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
+  if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { dlgMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
   const xhr = new XMLHttpRequest();
   xhr.open("POST", `api/batches/upload?name=${encodeURIComponent(name)}`);
   xhr.setRequestHeader("Content-Type", "application/zip");
-  setUploading(true); upMsg(""); $("uprog").hidden = false;
+  setUploading(true); dlgMsg(""); $("uprog").hidden = false;
   xhr.upload.onprogress = (e) => { if (!e.lengthComputable) return; const pc = Math.round(100 * e.loaded / e.total);
     $("upbar").style.width = pc + "%"; $("uptext").textContent = pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : "Unpacking photos…"; };
   xhr.onload = async () => {
     let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
-    if (xhr.status !== 200) { setUploading(false); $("uprog").hidden = true; upMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
+    setUploading(false);
+    if (xhr.status !== 200) { $("uprog").hidden = true; dlgMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
     resetUpload();
     const skipped = j.skipped ? ` ${j.skipped} other file${j.skipped > 1 ? "s" : ""} skipped.` : "";
     if (andProcess) {
@@ -294,7 +305,7 @@ function upload(andProcess) {
     }
     await loadBatches();
   };
-  xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; upMsg("Upload failed: is the server still running?", "err"); };
+  xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; dlgMsg("Upload failed: is the server still running?", "err"); };
   xhr.send(file);
 }
 $("uponly").onclick = () => upload(false);
@@ -345,16 +356,18 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
     <span></span><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label>
     <span class="hint">Only tick if you're sure: cards from any other faction or set won't be recognised.</span>`;
 }
-function drawUpHints() { $("uphints").innerHTML = hintFields(upHints, upSide, "up"); }
+function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share (cards per pocket: when given)
+  return `<label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
+    <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
+    ${cards ? `<label>Cards in each pocket</label><span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
+    <span class="hint">Count each pocket as this many copies of its card.</span>` : ""}
+    ${hintFields(hints, side, where)}`;
+}
+function drawUpHints() { $("uphints").innerHTML = batchRows(upSide, upHints, "up"); }
 function drawHintDlg(focus) {   // the batch's Edit pop-up: side, cards per pocket, factions, sets, note, filter
   const b = B.find((x) => x.name === editing.name) || {}, other = B.find((x) => x.running);
   $("htitle").textContent = `Edit ${editing.name}`;
-  $("hbody").innerHTML = `<div class="hgrid">
-    <label>Cards are</label><span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === editing.side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
-    <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with similar-looking cards from the other side.</span>
-    <label>Cards in each pocket</label><span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === editing.cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
-    <span class="hint">Count each pocket as this many copies of its card.</span>
-    ${hintFields(editing.hints, editing.side, "ed")}</div>`;
+  $("hbody").innerHTML = `<div class="hgrid">${batchRows(editing.side, editing.hints, "ed", editing.cards)}</div>`;
   $("hrun").textContent = b.processed ? "Save & run again" : "Save & process";
   $("hrun").disabled = !!other; $("hrun").title = other ? `${other.name} is being processed` : "";
   if (focus) { const el = $("hbody").querySelector(focus); if (el) el.focus(); }
@@ -384,7 +397,7 @@ function drawCards(focus) {
   $("batches").innerHTML = B.map((b) => batchCard(b, B.find((x) => x.running) ? B.find((x) => x.running).name : null)).join("");
   if (focus) { const el = $("batches").querySelector(focus); if (el) el.focus(); }
 }
-// one set of listeners each for the upload form and the cards' editor
+// one set of listeners each for the upload pop-up and the Edit pop-up
 function hintEvents(box, state, redraw) {   // state(): {side, hints} being edited, or null
   box.addEventListener("click", (e) => {
     const st = state(); if (!st) return;
@@ -408,7 +421,7 @@ function hintEvents(box, state, redraw) {   // state(): {side, hints} being edit
   };
   box.addEventListener("input", typed); box.addEventListener("change", typed);
 }
-hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) {}, hints: upHints }), (focus) => {
+hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) { upSide = v; }, hints: upHints }), (focus) => {
   drawUpHints(); if (focus) $("uphints").querySelector(focus).focus(); });
 hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
 async function saveHints(name, side, hints) {

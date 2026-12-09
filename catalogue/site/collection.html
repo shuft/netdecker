@@ -44,22 +44,6 @@
         <p>HEIC, JPG or PNG, up to 4 GB. Folders inside the zip are fine; other files are skipped.</p>
         <div class="actions"><button class="btn primary" id="choose">Choose a zip…</button></div>
       </div>
-      <div id="chosen" hidden>
-        <div class="file"><span class="big">🗜</span><b id="fname"></b><span class="meta" id="fsize"></span>
-          <button class="btn" id="change">Change</button></div>
-        <div class="form">
-          <label for="zipname">Batch name</label><input type="text" id="zipname" maxlength="61">
-          <span class="hint">Shown in Import history. Letters, numbers, spaces, - and _.</span>
-          <label>Cards are</label>
-          <span class="seg" id="upside"><button data-side="corp">Corp</button><button data-side="runner">Runner</button><button data-side="" class="on">Mixed</button></span>
-          <span class="hint">If the photos hold only Corp or only Runner cards, pick that side. It stops mix-ups with
-            similar-looking cards from the other side.</span>
-          <div class="hfields" id="uphints"></div>
-        </div>
-        <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn" id="uponly">Upload only</button>
-          <button class="btn primary" id="upgo">Upload &amp; process</button></div>
-        <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>
-      </div>
       <div class="msgline" id="upmsg"></div>
       <input type="file" id="zip" accept=".zip,application/zip" hidden>
       <datalist id="setlist"></datalist>
@@ -170,10 +154,26 @@
 </dialog>
 
 <dialog class="sets small" id="hdlg" aria-labelledby="htitle">
-  <div class="dhead"><h2 id="htitle"></h2><div class="meta">What the AI is told about this batch's photos, and which cards it looks for.</div></div>
+  <div class="dhead"><h2 id="htitle"></h2><div class="meta">How Netdecker reads and counts this batch's photos.</div></div>
   <div class="dbody" id="hbody"></div>
   <div class="dfoot"><span class="msg" id="hmsg"></span>
     <button class="btn" id="hcancel">Cancel</button><button class="btn" id="hsave">Save</button><button class="btn primary" id="hrun">Save &amp; process</button></div>
+</dialog>
+
+<dialog class="sets small" id="updlg" aria-labelledby="uptitle">
+  <div class="dhead"><h2 id="uptitle"></h2><div class="meta">How Netdecker reads and counts this batch's photos.</div></div>
+  <div class="dbody">
+    <div class="hgrid">
+      <div class="file"><span class="big">🗜</span><b id="fname"></b><span class="meta" id="fsize"></span>
+        <button class="btn" id="change">Change</button></div>
+      <label for="zipname">Batch name</label><input type="text" id="zipname" maxlength="61">
+      <span class="hint">Shown in Import history. Letters, numbers, spaces, - and _.</span>
+      <div class="hfields" id="uphints"></div>
+    </div>
+    <div class="uprog" id="uprog" hidden><div class="prog"><i id="upbar"></i></div><div class="meta" id="uptext"></div></div>
+  </div>
+  <div class="dfoot"><span class="msg" id="umsg"></span>
+    <button class="btn" id="cancel">Cancel</button><button class="btn" id="uponly">Upload only</button><button class="btn primary" id="upgo">Upload &amp; process</button></div>
 </dialog>
 
 <div class="bar" id="bbar" hidden>
