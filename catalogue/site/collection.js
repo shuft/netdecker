@@ -231,7 +231,9 @@ window.addEventListener("hashchange", showView);
 let polling = null, file = null, upSide = "", confirming = null, B = [];
 let HF = { factions: [], uses: [], own: [], narrow: false };   // what the hint fields need (from /api/batches)
 let upHints = {};          // the upload pop-up's hints
-let sending = false;       // a zip is on its way to the server
+let upCards = 1;           // and its cards in each pocket
+let upDone = null;         // the zip's upload, when saving cards per pocket after it failed: {name, photos, skipped}
+let sending = false;       // a zip is on its way to the server, or what follows it
 let editing = null;        // the batch card whose hints are open: {name, side, hints, cards, savedCards}
 const today = new Date().toISOString().slice(0, 10);
 const SIDE_NAMES = { corp: "Corp", runner: "Runner", "": "Mixed" };
@@ -245,7 +247,7 @@ function pickFile(f) {   // a zip chosen or dropped: the upload pop-up, with its
   const base = f.name.replace(/\.zip$/i, "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   $("zipname").value = /^[A-Za-z0-9]/.test(base) ? base : `New ${today}`;
   $("uprog").hidden = true;
-  upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); drawUpHints();
+  upHints = { narrow: HF.narrow }; keepSide(upHints, upSide); upCards = 1; upDone = null; drawUpHints();
   setUploading(false);
   if (!$("updlg").open) $("updlg").showModal();
   $("zipname").focus(); $("zipname").select();
@@ -267,7 +269,7 @@ $("updlg").addEventListener("cancel", (e) => {   // Esc: not while the zip is on
 });
 $("updlg").addEventListener("close", () => {
   if (sending) $("updlg").showModal();   // a second Esc can close it without asking: the upload goes on, so it stays shown
-  else { file = null; $("zip").value = ""; }
+  else { file = null; $("zip").value = ""; if (upDone) { upDone = null; loadBatches(); } }   // closed after a failed save: the photos stay
 });
 // drag and drop anywhere on the Add cards view; never let the browser open the file instead
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
@@ -279,6 +281,7 @@ $("view-add").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$(
 $("view-add").addEventListener("drop", (e) => { $("drop").classList.remove("over"); if (sending) return; pickFile(e.dataTransfer.files[0]); });
 
 function upload(andProcess) {
+  if (upDone) return afterUpload(andProcess);   // the photos are there already: only what follows the upload, again
   const name = $("zipname").value.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,60}$/.test(name)) { dlgMsg("Batch name: start with a letter or number, then use only letters, numbers, spaces, - and _.", "err"); return; }
   if (B.some((b) => b.name.toLowerCase() === name.toLowerCase())) { dlgMsg(`There's already a batch called ${name}. Pick another name.`, "err"); return; }
@@ -292,20 +295,35 @@ function upload(andProcess) {
     let j = {}; try { j = JSON.parse(xhr.responseText); } catch {}
     setUploading(false);
     if (xhr.status !== 200) { $("uprog").hidden = true; dlgMsg(j.error || `Upload failed (${xhr.status}).`, "err"); return; }
-    resetUpload();
-    const skipped = j.skipped ? ` ${j.skipped} other file${j.skipped > 1 ? "s" : ""} skipped.` : "";
-    if (andProcess) {
-      const r = await startProcess(j.name, upSide, upHints);
-      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”. Processing has started: follow it in Import history.${skipped}` : `${j.photos} photos uploaded as “${j.name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
-    } else {
-      const r = await saveHints(j.name, upSide, upHints);
-      upMsg(r.ok ? `${j.photos} photos uploaded as “${j.name}”.${skipped} To process them, find the batch in Import history.`
-        : `${j.photos} photos uploaded as “${j.name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
-    }
-    await loadBatches();
+    upDone = { name: j.name, photos: j.photos, skipped: j.skipped };
+    await afterUpload(andProcess);
   };
   xhr.onerror = () => { setUploading(false); $("uprog").hidden = true; dlgMsg("Upload failed: is the server still running?", "err"); };
   xhr.send(file);
+}
+async function afterUpload(andProcess) {   // the zip is in: cards per pocket (kept for the first reading), then the reading or the hints
+  const { name, photos, skipped } = upDone;
+  if (upCards !== 1) {
+    setUploading(true);
+    const r = await savePocketCards(name, upCards);
+    setUploading(false);
+    if (!r.ok) {   // the pop-up stays, the reading not started; its buttons try again without uploading again
+      $("uprog").hidden = true; $("zipname").disabled = true;
+      dlgMsg(`${photos} photos uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
+      return;
+    }
+  }
+  upDone = null; resetUpload();
+  const more = skipped ? ` ${skipped} other file${skipped > 1 ? "s" : ""} skipped.` : "";
+  if (andProcess) {
+    const r = await startProcess(name, upSide, upHints);
+    upMsg(r.ok ? `${photos} photos uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${photos} photos uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+  } else {
+    const r = await saveHints(name, upSide, upHints);
+    upMsg(r.ok ? `${photos} photos uploaded as “${name}”.${more} To process them, find the batch in Import history.`
+      : `${photos} photos uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
+  }
+  await loadBatches();
 }
 $("uponly").onclick = () => upload(false);
 $("upgo").onclick = () => upload(true);
@@ -361,14 +379,14 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
       class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
     ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
 }
-function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share (cards per pocket: when given)
+function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share
   return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
     ${tipBox(where, "side", "If the photos hold only Corp or only Runner cards, pick that side. Picking a side stops mix-ups with similar-looking cards from the other side.")}
     ${cards ? `${tipLabel(where, "per", "Cards in each pocket", "About cards in each pocket")}<span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
     ${tipBox(where, "per", "Count each pocket as this many copies of its card.")}` : ""}
     ${hintFields(hints, side, where)}`;
 }
-function drawUpHints() { $("uphints").innerHTML = batchRows(upSide, upHints, "up"); }
+function drawUpHints() { $("uphints").innerHTML = batchRows(upSide, upHints, "up", upCards); }
 function drawHintDlg(focus) {   // the batch's Edit pop-up: side, cards per pocket, factions, sets, note, filter
   const b = B.find((x) => x.name === editing.name) || {}, other = B.find((x) => x.running);
   $("htitle").textContent = `Edit ${editing.name}`;
@@ -392,11 +410,6 @@ async function hintDlgSave(run) {
 $("hsave").onclick = () => hintDlgSave(false);
 $("hrun").onclick = () => hintDlgSave(true);
 $("hcancel").onclick = () => $("hdlg").close();
-$("hbody").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-per]"); if (!b || !editing) return;
-  editing.cards = +b.dataset.per;
-  b.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-});
 $("hdlg").addEventListener("close", () => { editing = null; });
 // the pop-ups' bodies scroll on their own: a (?) help left open would stay where its button was
 document.querySelectorAll("dialog .dbody").forEach((d) => d.addEventListener("scroll", closeTips, { passive: true }));
@@ -405,16 +418,18 @@ function drawCards(focus) {
   if (focus) { const el = $("batches").querySelector(focus); if (el) el.focus(); }
 }
 // one set of listeners each for the upload pop-up and the Edit pop-up
-function hintEvents(box, state, redraw) {   // state(): {side, hints} being edited, or null
+function hintEvents(box, state, redraw) {   // state(): {side, hints, cards} being edited, or null
   box.addEventListener("click", (e) => {
     const st = state(); if (!st) return;
     const f = e.target.closest("[data-fac]"), u = e.target.closest("[data-unset]"), s = e.target.closest("[data-hside] button");
+    const per = e.target.closest("[data-per]");
     if (f) {
       const on = new Set(st.hints.factions || []); on.has(f.dataset.fac) ? on.delete(f.dataset.fac) : on.add(f.dataset.fac);
       st.hints.factions = HF.factions.map((x) => x.code).filter((c) => on.has(c));
       f.classList.toggle("on", on.has(f.dataset.fac)); f.setAttribute("aria-pressed", on.has(f.dataset.fac));
     } else if (u) { st.hints.sets = (st.hints.sets || []).filter((c) => c !== u.dataset.unset); redraw("[list=setlist]"); }
     else if (s) { st.side = s.dataset.side; keepSide(st.hints, st.side); redraw(); }
+    else if (per) { st.cards = +per.dataset.per; per.parentNode.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === per)); }
   });
   const typed = (e) => {
     const st = state(), el = e.target; if (!st || !box.contains(el)) return;
@@ -428,7 +443,8 @@ function hintEvents(box, state, redraw) {   // state(): {side, hints} being edit
   };
   box.addEventListener("input", typed); box.addEventListener("change", typed);
 }
-hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) { upSide = v; }, hints: upHints }), (focus) => {
+hintEvents($("uphints"), () => ({ get side() { return upSide; }, set side(v) { upSide = v; }, hints: upHints,
+  get cards() { return upCards; }, set cards(v) { upCards = v; } }), (focus) => {
   drawUpHints(); if (focus) $("uphints").querySelector(focus).focus(); });
 hintEvents($("hbody"), () => editing, (focus) => drawHintDlg(focus));
 async function saveHints(name, side, hints) {
