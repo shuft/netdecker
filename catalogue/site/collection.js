@@ -794,11 +794,11 @@ function printingOptions(title, chosen) {
   return `<option value="">${title ? (list.length ? "Not known" : "Looking up the sets…") : "No card"}</option>` + list.map((p) =>
     `<option value="${p.code}"${p.code === chosen ? " selected" : ""}>${esc(p.pack)} · #${p.number} · ${p.year}</option>`).join("");
 }
-let pTodo = false;   // the to-check list is open (in the same pop-over)
+let pTodo = false, pEdited = false;   // the to-check list is open (in the same pop-over); Card, Printing or Note changed
 function renderPanel() {
   const ph = PH.photos[pIdx], k = pSel && ph.pockets.find((x) => x.pos === pSel);
   if (!k) { if (pTodo) return renderTodo(); $("ppanel").hidden = true; return; }
-  pTodo = false; $("ppanel").classList.remove("todo");
+  pTodo = false; pEdited = false; $("ppanel").classList.remove("todo");
   const flag = k.flag && k.flag !== SETTLED;
   const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
     : k.state === "fixed" ? ["fixed", k.title ? "Changed by you. Counted as shown." : "Changed by you: no card here."]
@@ -822,12 +822,12 @@ function renderPanel() {
       <label for="pp-title">Card</label><input id="pp-title" list="alltitles" value="${esc(title)}" placeholder="No card: an empty sleeve" autocomplete="off">
       <label for="pp-print">Printing</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
       <label for="pp-note">Note (optional)</label><input id="pp-note" maxlength="200" value="${esc(k.note || "")}" placeholder="e.g. two copies in this sleeve">
+      ${k.counted ? `${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg" id="pp-cards">${[null, 1, 2, 3, 4].map((n) =>
+        `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
+      ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}` : ""}
     </div>
     <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what the reads found">Undo my change</button>` : ""}
       <span class="grow"></span><button class="btn primary" data-pp="save">${k.state === "review" ? "Confirm" : "Save"}</button></div>
-    ${k.counted ? `<div class="pform">${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg">${[null, 1, 2, 3, 4].map((n) =>
-      `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
-      ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}</div>` : ""}
     <div class="msgline" id="pp-msg"></div>
     </div></div>
     <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
@@ -933,25 +933,24 @@ $("ppanel").addEventListener("click", (e) => {
     $("pp-title").value = b.dataset.title; $("pp-title").dispatchEvent(new Event("input", { bubbles: true }));
     $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Press Save to keep it."; return;
   }
-  if (b.dataset.pcards !== undefined) {   // cards in this pocket: saved at once; what's typed in the form stays
-    if (b.classList.contains("on")) return;
-    const typed = [$("pp-title").value, $("pp-print").value, $("pp-note").value], pos = pSel;
-    return savePocket({ cards: +b.dataset.pcards || null }).then(() => {
-      if (pSel !== pos || !$("pp-title")) return;
-      const k = PH.photos[pIdx].pockets.find((x) => x.pos === pos);
-      if (typed[0] !== (k.title || "")) $("pp-print").innerHTML = printingOptions(typed[0], "");
-      [$("pp-title").value, $("pp-print").value, $("pp-note").value] = typed;
-    });
+  if (b.dataset.pcards !== undefined) {   // cards in this pocket: part of the form, sent by Save
+    $("pp-cards").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); return;
   }
   if (act === "revert") return savePocket({ revert: true });
   if (act === "empty") return savePocket({ title: "", printing: "", note: $("pp-note").value });
   if (act === "save") {
     const title = $("pp-title").value.trim();
     if (title && CARDLIST && CARDLIST.length && !CARD_BY[title]) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = `There's no card called “${title}”. Pick one from the list as you type.`; return; }
-    return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value });
+    // cards changed alone: only they go, so the pocket's card stays the reading's (not a hand fix)
+    const k = PH.photos[pIdx].pockets.find((x) => x.pos === pSel), on = $("pp-cards") && $("pp-cards").querySelector(".on");
+    const cards = on ? +on.dataset.pcards || null : undefined, newCards = on && cards !== (k.cards || null);
+    if (newCards && !pEdited) return savePocket({ cards });
+    return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value, ...(newCards ? { cards } : {}) });
   }
 });
+$("ppanel").addEventListener("change", (e) => { if (e.target.id === "pp-print") pEdited = true; });
 $("ppanel").addEventListener("input", (e) => {   // a different card typed: its printings
+  if (["pp-title", "pp-note"].includes(e.target.id)) pEdited = true;
   if (e.target.id !== "pp-title") return;
   const t = e.target.value.trim();
   if (!CARD_BY[t]) return;
