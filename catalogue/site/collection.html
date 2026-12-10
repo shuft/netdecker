@@ -134,8 +134,10 @@
     <section class="fsets" id="switchnote" hidden></section>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Filter sets">
-      <label><input type="checkbox" id="ownedOnly"> Owned only</label>
+      <label><input type="checkbox" id="ownedOnly"> Manually added only</label>
+      <button type="button" class="tip" popovertarget="tip_msets" aria-label="About manually added sets">?</button>
     </div>
+    <div popover id="tip_msets" class="tipbox">Sets that aren't in your binders. Their cards count on top of your photos.</div>
     <div id="sets"></div>
     </div>
   </div>

@@ -183,7 +183,7 @@ def set_cards(code):
     with reading() as con:
         got = next((g for c, g in owned.product_cards(con) if c == code), None)
         if got is None:
-            raise NotFound(f"{code!r} isn't an owned set; save it as owned first")
+            raise NotFound(f"{code!r} isn't a manually added set; save it first")
         checks = owned.set_checks(con)
     out = []
     for t, q in got.items():
@@ -202,7 +202,7 @@ def write_checks(con, table):
     before, after = [], []
     for code, rows in table.items():
         if code not in got:
-            raise ValueError(f"{code!r} isn't an owned set")
+            raise ValueError(f"{code!r} isn't a manually added set")
         for t, pair in rows.items():
             if t not in got[code]:
                 raise ValueError(f"{t!r} isn't in {code}")

@@ -39,20 +39,21 @@ const keepSingles = () => (schanges().length ? sdraft : null);
 function putSingles(k) { if (k) sdraft = k; }
 const allChanges = () => changes().length + schanges().length;
 
-function evidenceText(e) {   // why a set counts as owned, as stored ("11 unique seen", "user (collection editor)") in words
+function evidenceText(e) {   // a manually added set's note, as stored, in words: nothing for "user (collection editor)"
+  // (every set here is manually added) or for a note from before photos first ("11 unique seen": the photos counted
+  // the set then); a note written with it ("user: …") as written
   return String(e || "").split(/;\s*/).filter(Boolean).map((part) => {
     let m;
-    if ((m = part.match(/^(\d+) (?:titles )?unique(?: to it)? seen$/))) return `your photos show ${m[1]} cards that only come in this set`;
-    if (/^user(?: \(collection editor\))?$/.test(part)) return "manually added";
-    if ((m = part.match(/^user: (.+)$/))) return `manually added (${m[1]})`;
+    if (/^(\d+) (?:titles )?unique(?: to it)? seen$/.test(part) || /^user(?: \(collection editor\))?$/.test(part)) return "";
+    if ((m = part.match(/^user: (.+)$/))) return m[1];
     return part;
-  }).join("; ");
+  }).filter(Boolean).join("; ");
 }
 function row(p) {
-  const n = draft[p.code];
+  const n = draft[p.code], ev = evidenceText(p.evidence);
   return `<div class="pack${n ? " owned" : ""}${n !== saved[p.code] ? " changed" : ""}" data-code="${p.code}">
-    <span><span class="name">${esc(p.name)}</span>${p.evidence || saved[p.code] ? `<span class="ev">${esc(evidenceText(p.evidence))}${saved[p.code] && p.to_check != null
-      ? `${p.evidence ? " · " : ""}<button class="linkish" data-open="1">${[p.to_check && `${p.to_check} card${p.to_check > 1 ? "s" : ""} to check`,
+    <span><span class="name">${esc(p.name)}</span>${ev || saved[p.code] ? `<span class="ev">${esc(ev)}${saved[p.code] && p.to_check != null
+      ? `${ev ? " · " : ""}<button class="linkish" data-open="1">${[p.to_check && `${p.to_check} card${p.to_check > 1 ? "s" : ""} to check`,
         p.missing && `${p.missing} missing`].filter(Boolean).join(" · ") || "all cards accounted for"} ›</button>` : ""}</span>` : ""}</span>
     <span class="yr">${(p.date || "").slice(0, 4)}</span>
     <span class="step"><button data-d="-1" ${n ? "" : "disabled"} aria-label="one fewer">−</button><b>${n}</b>
@@ -174,8 +175,8 @@ function render() {
     const items = g.items.filter((p) => keep(p, g.name));
     if (!items.length) return "";
     const own = g.items.filter((p) => draft[p.code]).length;
-    return `<section data-cycle="${g.code}"><h2>${esc(g.name)} <span class="n">${own}/${g.items.length} owned</span>
-      ${g.items.length > 1 ? `<span class="quick"><button data-all="1">Own all</button><button data-all="0">None</button></span>` : ""}</h2>
+    return `<section data-cycle="${g.code}"><h2>${esc(g.name)} <span class="n">${own}/${g.items.length} manually added</span>
+      ${g.items.length > 1 ? `<span class="quick"><button data-all="1">Add all</button><button data-all="0">None</button></span>` : ""}</h2>
       ${items.map(row).join("")}</section>`;
   }).join("") || `<p class="nomatch">Nothing matches.</p>`;
 }

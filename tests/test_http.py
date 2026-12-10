@@ -56,7 +56,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.srv.get("/api/nothing")[0], 404)
         self.assertEqual(self.srv.post("/api/nothing", {})[0], 404)
         self.assertEqual(self.srv.get("/api/batches/Nope/photos")[2], {"error": "no processed batch named 'Nope'"})
-        self.assertEqual(self.srv.get("/api/products/core/cards")[0], 404)  # not an owned set
+        self.assertEqual(self.srv.get("/api/products/core/cards")[0], 404)  # not a manually added set
 
     def test_a_bug_gets_500_and_its_traceback_is_logged(self):
         cards = Path(self.srv.env["NETDECKER_NRDB"]) / "cards.json"
