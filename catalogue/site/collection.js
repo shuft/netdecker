@@ -669,7 +669,8 @@ function foundRow(s) {
   if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
   return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
     <span class="state"><span class="pill warn">${s.missing_copies} missing</span><span class="chev" aria-hidden="true">›</span></span></button>
-    <ul class="miss" hidden>${s.missing.map((m) => `<li>${esc(m.title)} <span class="x">×${m.copies}</span></li>`).join("")}</ul></div>`;
+    <table class="miss" hidden><thead><tr><th>Card</th><th>Missing</th></tr></thead>
+      <tbody>${s.missing.map((m) => `<tr><td>${esc(m.title)}</td><td>${m.copies}</td></tr>`).join("")}</tbody></table></div>`;
 }
 $("fsets").addEventListener("click", (e) => {   // a set with missing cards: its list opens under it
   const b = e.target.closest("button.pack"); if (!b) return;
