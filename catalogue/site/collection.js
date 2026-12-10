@@ -491,6 +491,15 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
 }
 
 const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
+// a batch's pockets the reading couldn't settle: not counted until checked; pockets and cards, as the Review header
+function uncheckedLine(b) {
+  if (!b.unchecked) return "";
+  const key = `unchk${B.indexOf(b)}`;
+  return `<div class="meta">${b.unchecked_cards !== b.unchecked ? `${nOf(b.unchecked, "pocket")} (${nOf(b.unchecked_cards, "card")})`
+    : nOf(b.unchecked_cards, "card")} not counted yet<button type="button" class="tip" popovertarget="tip_b_${key}"
+    aria-label="About cards not counted yet">?</button></div>
+    ${tipBox("b", key, "Cards the reading couldn't settle aren't in your collection until you check them on the Review screen.")}`;
+}
 function batchCard(b, running) {
   const pill = b.cards_only ? '<span class="pill done">Cards kept</span>' : b.running ? '<span class="pill run">Processing</span>' : b.failed ? '<span class="pill err">Failed</span>'
     : b.processed ? '<span class="pill done">Processed</span>' : '<span class="pill">Not processed</span>';
@@ -499,6 +508,7 @@ function batchCard(b, running) {
     <div class="ttl"><b title="${esc(b.name)}">${esc(b.name)}</b>${pill}</div>
     <div class="meta">${b.cards_only ? `photos removed ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
       ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${b.cards} card${b.cards === 1 ? "" : "s"} read` : ""}</div>
+    ${uncheckedLine(b)}
     <div class="meta hsum"><span title="${esc(hintText(b.side, b.hints, true))}">${esc(hintText(b.side, b.hints))}</span>
       <button class="linkbtn" data-act="hints" ${b.running || b.cards_only || confirming === b.name ? "disabled" : ""}
         ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${Object.keys(b.hints || {}).length ? "Edit" : "Add hints"}</button></div>
