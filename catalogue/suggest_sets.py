@@ -7,7 +7,7 @@ Usage: suggest_sets.py <batch-slug> [--json] [--pretend-unowned code,code]
 
 Steps:
   1. Cards an owned product already contains are "already owned". If the batch
-     shows more copies of a card (pockets x its cards per pocket) than the owned
+     shows more copies of a card (what its pockets hold) than the owned
      copies, that's a hint of a second copy of the set ("extra copies").
   2. The rest are explained greedily by packs you don't own: each round picks
      the pack covering most remaining titles, weighting titles printed only in
@@ -25,8 +25,8 @@ import db, nrdb, pool as owned  # noqa: E402
 
 
 def suggest(con, batch_slug, pretend_unowned=()):
-    batch = {r["title"]: r["pockets"] for r in con.execute("SELECT title, pockets FROM batch_cards WHERE batch = ?", (batch_slug,))}
-    per = (con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (batch_slug,)).fetchone() or [1])[0]
+    shown = db.batch_copies(con, batch_slug)
+    batch, held = {r["title"]: r["pockets"] for r in shown}, {r["title"]: r["copies"] for r in shown}
     cards = nrdb.cards()
     packs = {p["code"]: p for p in nrdb.packs()}
     cycles = {c["code"]: c["name"] for c in nrdb.cycles()}
@@ -47,10 +47,10 @@ def suggest(con, batch_slug, pretend_unowned=()):
 
     already, extra = [], defaultdict(list)
     remaining = set()
-    for t, n in batch.items():
+    for t in batch:
         if title_packs[t] & set(owned_packs):
             already.append(t)
-            if n * per > pool.get(t, 0):  # more copies than owned: maybe a second copy of an owned set
+            if held[t] > pool.get(t, 0):  # more copies than owned: maybe a second copy of an owned set
                 for p in title_packs[t] & set(owned_packs):
                     extra[p].append(t)
         else:

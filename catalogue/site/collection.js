@@ -225,7 +225,20 @@ function showView() {
   if (S) dirty();
   scrollTo(0, 0);
 }
-window.addEventListener("hashchange", showView);
+/* Leaving the Review screen with unsaved pocket changes is undone, not overwritten: each entry of the page's history
+   carries its place (state.n), so a blocked Back goes forward one, a blocked Forward back one, and a blocked new
+   address back one; the history stays as the browser has it. */
+let shownHash = location.hash, hIdx = history.state && Number.isInteger(history.state.n) ? history.state.n : 0, undoing = false;
+history.replaceState({ ...(history.state || {}), n: hIdx }, "");
+window.addEventListener("hashchange", () => {
+  if (undoing) { undoing = false; if (location.hash === shownHash) return; }   // back where it was
+  const n = history.state && Number.isInteger(history.state.n) ? history.state.n : null;   // null: a new entry
+  const stay = shownHash.startsWith("#batch/") && shownHash.split("/").slice(0, 2).join("/") === location.hash.split("/").slice(0, 2).join("/")
+    && rtab() === "photos";
+  if (!stay && pHold()) { undoing = true; history.go(n !== null && n < hIdx ? 1 : -1); return; }
+  if (n === null) { hIdx += 1; history.replaceState({ ...(history.state || {}), n: hIdx }, ""); } else hIdx = n;
+  shownHash = location.hash; showView();
+});
 
 /* ---------- add from photos ---------- */
 let polling = null, file = null, upSide = "", confirming = null, B = [];
@@ -473,6 +486,7 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
     load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
     CARDLIST = null;
   }
+  if (PH && PH.name === name) PH = null;   // the Review screen reads the batch again: its copies per pocket changed
   return { ok: true, pocket_cards: j.pocket_cards, marked: j.corrections_to_review || [] };   // marked: titles to check
 }
 
@@ -575,7 +589,7 @@ $("batches").addEventListener("click", async (e) => {
   }
 });
 
-window.addEventListener("beforeunload", (e) => { if (allChanges() || bchanges().length || (SET && cchanges().length)) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (allChanges() || bchanges().length || (SET && cchanges().length) || pDirty()) e.preventDefault(); });
 
 /* ---------- singles ---------- */
 const CARD_BY = {};
@@ -692,11 +706,11 @@ function pocketLabel(k) {
 function renderPhotos() {
   if (!PH) return;
   const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
-  const counted = all.filter((k) => k.counted).length;
+  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold:
+  const counted = all.filter((k) => k.counted), cards = counted.reduce((n, k) => n + (k.cards || per), 0);   // each its own number, else the batch's
   const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
-  const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold
-  $("rmeta").innerHTML = (per > 1 ? `${nOf(counted, "pocket")} on ${nPhotos(photos.length)} (${nOf(counted * per, "card")})`
-    : `${nOf(counted, "card")} on ${nPhotos(photos.length)}`) + " · "
+  $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nOf(cards, "card")})`
+    : `${nOf(cards, "card")} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
@@ -721,7 +735,7 @@ function renderPhotos() {
     + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
       return `<button class="pk ${k.state}${k.state === "voted" && needsCheck(k) ? " flag" : ""}${pSel === k.pos ? " on" : ""}" data-pos="${esc(k.pos)}"
         data-style="left:${x1 * 100}%;top:${y1 * 100}%;width:${(x2 - x1) * 100}%;height:${(y2 - y1) * 100}%"
-        title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${pocketLabel(k)}</button>`; }).join(""));
+        title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${k.counted ? `<span class="ncopies${k.cards ? " own" : ""}">×${k.cards || per}</span>` : ""}${pocketLabel(k)}</button>`; }).join(""));
   $("punplaced").hidden = !loose.length;
   $("punplaced").innerHTML = loose.length ? `<h4>Not placed on the photo</h4><p class="hint">The reads found ${loose.length === 1 ? "this card" : "these cards"} on this photo, but not which pocket ${loose.length === 1 ? "it's" : "they're"} in. Click one to see what was read.</p>` + loose.map((k) =>
     `<button class="btn${pSel === k.pos ? " primary" : ""}" data-pos="${esc(k.pos)}">${esc(k.title || guess(k) || "Not recognised")}</button>`).join("") : "";
@@ -729,7 +743,7 @@ function renderPhotos() {
   $("pprev").disabled = editing || pIdx === 0; $("pnext").disabled = editing || pIdx === photos.length - 1;
   if (editing) { drawGrid(); renderGbar(); }
   fitPhoto();
-  const img = $("pimg"); if (img && !img.complete) img.onload = () => { if (pSel) renderPanel(); };
+  const img = $("pimg"); if (img && !img.complete) img.onload = () => { if (pSel) { if (pDirty()) placePanel(); else renderPanel(); } };   // unsaved changes stay
   renderPanel();
 }
 
@@ -794,11 +808,27 @@ function printingOptions(title, chosen) {
   return `<option value="">${title ? (list.length ? "Not known" : "Looking up the sets…") : "No card"}</option>` + list.map((p) =>
     `<option value="${p.code}"${p.code === chosen ? " selected" : ""}>${esc(p.pack)} · #${p.number} · ${p.year}</option>`).join("");
 }
-let pTodo = false;   // the to-check list is open (in the same pop-over)
+let pTodo = false, PF = null;   // the to-check list is open (in the same pop-over); the pocket form as saved
+function pformNow() {   // the pocket form as it is: Card, Printing, Note and the cards chosen (null: the batch's)
+  const on = $("pp-cards") && $("pp-cards").querySelector(".on");
+  return { title: $("pp-title").value.trim(), printing: $("pp-print").value, note: $("pp-note").value.trim(), cards: on ? +on.dataset.pcards || null : null };
+}
+const pChanged = (keys) => !!PF && !!$("pp-title") && !$("ppanel").hidden && keys.some((x) => pformNow()[x] !== PF[x]);
+const pDirty = () => pChanged(["title", "printing", "note", "cards"]);
+function pformState() {   // after a change in the form: Save, Discard & close and the message follow what differs from what's saved
+  const d = pDirty();
+  $("pp-save").disabled = !d && !PF.confirm; $("pp-discard").hidden = !d;
+  $("pp-msg").className = "msgline"; $("pp-msg").textContent = d ? "Unsaved changes" : "";
+}
+function pHold() {   // unsaved changes in the pocket form: stay on it, and say how to go on
+  if (!pDirty()) return false;
+  $("pp-msg").className = "msgline err"; $("pp-msg").textContent = "Unsaved changes: Save, or Discard & close.";
+  return true;
+}
 function renderPanel() {
   const ph = PH.photos[pIdx], k = pSel && ph.pockets.find((x) => x.pos === pSel);
   if (!k) { if (pTodo) return renderTodo(); $("ppanel").hidden = true; return; }
-  pTodo = false; $("ppanel").classList.remove("todo");
+  pTodo = false; PF = null; $("ppanel").classList.remove("todo");
   const flag = k.flag && k.flag !== SETTLED;
   const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
     : k.state === "fixed" ? ["fixed", k.title ? "Changed by you. Counted as shown." : "Changed by you: no card here."]
@@ -822,9 +852,12 @@ function renderPanel() {
       <label for="pp-title">Card</label><input id="pp-title" list="alltitles" value="${esc(title)}" placeholder="No card: an empty sleeve" autocomplete="off">
       <label for="pp-print">Printing</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
       <label for="pp-note">Note (optional)</label><input id="pp-note" maxlength="200" value="${esc(k.note || "")}" placeholder="e.g. two copies in this sleeve">
+      ${k.counted ? `${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg" id="pp-cards">${[null, 1, 2, 3, 4].map((n) =>
+        `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
+      ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}` : ""}
     </div>
     <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what the reads found">Undo my change</button>` : ""}
-      <span class="grow"></span><button class="btn primary" data-pp="save">${k.state === "review" ? "Confirm" : "Save"}</button></div>
+      <span class="grow"></span><button class="btn" data-pp="discard" id="pp-discard" hidden>Discard &amp; close</button><button class="btn primary" data-pp="save" id="pp-save"${needsCheck(k) ? "" : " disabled"}>${k.state === "review" ? "Confirm" : "Save"}</button></div>
     <div class="msgline" id="pp-msg"></div>
     </div></div>
     <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
@@ -832,6 +865,7 @@ function renderPanel() {
         “${esc(r.read || "nothing")}”${r.title ? ` → ${esc(r.title)}` : r.read ? " → not recognised as a card" : ""}</li>`).join("") || "<li>Nothing was read here.</li>"}</ul></details>`);
   const zoomed = document.querySelector("#pzoom img"); if (zoomed) zoomed.onload = () => applyZoom();
   $("ppanel").hidden = false; placePanel();
+  PF = { ...pformNow(), confirm: needsCheck(k) };   // to check: Confirm (or Save) accepts it as shown, with nothing changed
   if (title && !(PH.printings || {})[title]) lookUpPrintings(title);
 }
 function placePanel() {   // beside the photo, level with the card (the to-check list: under its button), inside the window
@@ -856,7 +890,11 @@ async function lookUpPrintings(title) {
   const j = await api(`api/printings?title=${encodeURIComponent(title)}`);
   PH.printings[title] = j.printings || [];
   const box = $("pp-title");
-  if (box && box.value.trim() === title) $("pp-print").innerHTML = printingOptions(title, j.printings.length === 1 ? j.printings[0].code : "");
+  if (box && box.value.trim() === title) {
+    const k = pSel && PH.photos[pIdx].pockets.find((x) => x.pos === pSel), saved = k && k.title === title ? k.printing : "";
+    $("pp-print").innerHTML = printingOptions(title, saved || (j.printings.length === 1 ? j.printings[0].code : ""));
+    if (PF && PF.title === title && PF.printing === "") PF.printing = $("pp-print").value;   // the list came in: not a change of yours
+  }
 }
 function renderTodo() {   // the header's "N to check": what this batch still needs looking at
   $("ppanel").classList.add("todo");
@@ -880,8 +918,12 @@ async function savePocket(body) {
   const j = await api(`api/batches/${encodeURIComponent(PH.name)}/pockets`, { photo: ph.photo, pos: pSel, ...body })
     .catch((err) => ({ error: err.message }));
   btns.forEach((x) => { x.disabled = false; });
-  if (j.error) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = j.error; return; }
+  if (j.error) {   // the form keeps what's unsaved, and Save follows it again
+    if (PF) $("pp-save").disabled = !pDirty() && !PF.confirm;
+    $("pp-msg").className = "msgline err"; $("pp-msg").textContent = j.error; return;
+  }
   ph.pockets[ph.pockets.findIndex((x) => x.pos === j.pocket.pos)] = j.pocket;
+  PH.corrections = j.corrections || PH.corrections;   // a pocket's cards changed: a correction may be marked to check
   if (j.state) {   // the counts changed: the collection and decks were rebuilt
     const keep = { ...draft }, skeep = { ...sdraft }; load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
   }
@@ -900,9 +942,9 @@ async function recheck(title, keep) {   // an earlier change on the Cards tab: k
 }
 function alertPanel(text) { $("ppanel").insertAdjacentHTML("afterbegin", `<p class="msgline err lead">${esc(text)}</p>`); }
 
-function choose(i, pos) { pIdx = i; pSel = pos; if (pos) pTodo = false; renderPhotos(); }
+function choose(i, pos) { if ((i !== pIdx || pos !== pSel) && pHold()) return; pIdx = i; pSel = pos; if (pos) pTodo = false; renderPhotos(); }
 function closePanel() { pTodo = false; choose(pIdx, null); }
-$("rmeta").addEventListener("click", (e) => { if (!e.target.closest("#rtodo")) return; pTodo = !pTodo || !!pSel; pSel = null; renderPhotos(); });
+$("rmeta").addEventListener("click", (e) => { if (!e.target.closest("#rtodo") || pHold()) return; pTodo = !pTodo || !!pSel; pSel = null; renderPhotos(); });
 document.addEventListener("mousedown", (e) => {   // a click away from the pop-over closes it (cards, photos and the list open their own)
   if ($("ppanel").hidden || e.target.closest("#ppanel, #pframe [data-pos], #punplaced [data-pos], #rtodo, #pstrip, #pdrawer")) return;
   if (!e.target.closest("#rphotos, #view-batch")) return;
@@ -924,26 +966,37 @@ $("ppanel").addEventListener("click", (e) => {
     return zoomAt(PZ.z * (b.dataset.z === "in" ? 1.6 : 1 / 1.6));
   }
   if (act === "close") return closePanel();
-  if (act === "todo") { pTodo = true; return choose(pIdx, null); }
+  if (act === "todo") { if (pHold()) return; pTodo = true; return choose(pIdx, null); }
   if (act === "usecrop") {   // fill in the close-up's card; Save keeps it
     $("pp-title").value = b.dataset.title; $("pp-title").dispatchEvent(new Event("input", { bubbles: true }));
-    $("pp-msg").className = "msgline"; $("pp-msg").textContent = "Press Save to keep it."; return;
+    $("pp-msg").textContent = "Unsaved changes: press Save to keep it."; return;
   }
+  if (b.dataset.pcards !== undefined) {   // cards in this pocket: part of the form, sent by Save
+    $("pp-cards").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); return pformState();
+  }
+  if (act === "discard") { PF = null; return closePanel(); }
   if (act === "revert") return savePocket({ revert: true });
   if (act === "empty") return savePocket({ title: "", printing: "", note: $("pp-note").value });
   if (act === "save") {
     const title = $("pp-title").value.trim();
     if (title && CARDLIST && CARDLIST.length && !CARD_BY[title]) { $("pp-msg").className = "msgline err"; $("pp-msg").textContent = `There's no card called “${title}”. Pick one from the list as you type.`; return; }
-    return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value });
+    // cards changed alone: only they go, so the pocket's card stays the reading's (not a hand fix); a pocket to check
+    // is confirmed as shown too. An emptied pocket has no cards to send.
+    const cards = pformNow().cards, newCards = pChanged(["cards"]) && !!title;
+    if (newCards && !PF.confirm && !pChanged(["title", "printing", "note"])) return savePocket({ cards });
+    return savePocket({ title, printing: $("pp-print").value, note: $("pp-note").value, ...(newCards ? { cards } : {}) });
   }
 });
-$("ppanel").addEventListener("input", (e) => {   // a different card typed: its printings
-  if (e.target.id !== "pp-title") return;
+$("ppanel").addEventListener("change", (e) => { if (e.target.id === "pp-print") pformState(); });
+$("ppanel").addEventListener("input", (e) => {   // a different card typed: its printings; then what's unsaved
+  if (!["pp-title", "pp-note"].includes(e.target.id)) return;
   const t = e.target.value.trim();
-  if (!CARD_BY[t]) return;
-  $("pp-print").innerHTML = printingOptions(t, "");
-  if (!(PH.printings || {})[t]) lookUpPrintings(t);
-  else if (PH.printings[t].length === 1) $("pp-print").value = PH.printings[t][0].code;
+  if (e.target.id === "pp-title" && CARD_BY[t]) {
+    $("pp-print").innerHTML = printingOptions(t, "");
+    if (!(PH.printings || {})[t]) lookUpPrintings(t);
+    else if (PH.printings[t].length === 1) $("pp-print").value = PH.printings[t][0].code;
+  }
+  pformState();
 });
 document.addEventListener("keydown", (e) => {   // arrows: the next pocket; Page Up / Page Down: the next photo; Esc: back to the list
   if (view() !== "batch" || rtab() !== "photos" || !PH || !PH.photos.length || document.querySelector("dialog[open]")) return;
@@ -992,7 +1045,7 @@ function fitPhoto() {   // the photo, the strip and the panel as tall as the win
 addEventListener("resize", fitPhoto);
 function startGrid() {
   const ph = PH.photos[pIdx];
-  if (!ph.image || GWATCH) return;
+  if (!ph.image || GWATCH || pHold()) return;
   const g = ph.grid || { pages: [{ corners: [[0, 0], [1, 0], [1, 1], [0, 1]], rows: 3, cols: 3 }] };
   GED = { photo: ph.photo, hand: !!ph.frame, turn: 0, touched: false, pages: gcopy(g.pages).sort((p, q) => p.corners[0][0] - q.corners[0][0]) };
   pSel = null; pTodo = false; $("gmsg").textContent = ""; renderPhotos();

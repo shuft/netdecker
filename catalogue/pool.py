@@ -1,7 +1,8 @@
 """What you own, worked out from the database (db.py) and the NetrunnerDB card data.
 
-collection(con)  what the binders hold, per title: each batch's pockets x its cards per pocket (the copies each
-                 pocket holds), plus its corrections (copies, not multiplied) (was merge.py -> collection.csv)
+collection(con)  what the binders hold, per title: the copies each batch's counted pockets hold (a pocket's own number
+                 of cards, else its batch's cards per pocket), plus its corrections (copies, not multiplied)
+                 (was merge.py -> collection.csv)
 card_pool(con)   copies owned per title, with where each copy comes from
                  (was card_pool.py -> card-pool.csv):
                    sets and pre-built decks you own (box quantities x count)
@@ -10,18 +11,18 @@ card_pool(con)   copies owned per title, with where each copy comes from
 """
 from collections import defaultdict
 
+from db import batch_copies
 from nrdb import cards, latest, prebuilts
 
 
 def collection(con):
     """title -> {copies, pockets, binders ("binder-1:2 binder-3:1", copies per batch), check, side, faction, type}.
-    copies: each batch's pockets x its cards per pocket, plus its corrections (copies: not multiplied), never below 0
-    for a batch; pockets: the pockets the photos show, with no corrections. Titles at 0 copies dropped."""
+    copies: what each batch's pockets hold (db.batch_copies), plus its corrections (copies: not multiplied), never
+    below 0 for a batch; pockets: the pockets the photos show, with no corrections. Titles at 0 copies dropped."""
     copies, pockets = defaultdict(lambda: defaultdict(int)), defaultdict(int)
     checks = {}
-    for r in con.execute("SELECT c.batch, c.title, c.pockets, c.check_note, b.pocket_cards FROM batch_cards c "
-                         "JOIN batches b ON b.slug = c.batch ORDER BY c.batch, c.title"):
-        copies[r["title"]][r["batch"]] += r["pockets"] * r["pocket_cards"]
+    for r in batch_copies(con):
+        copies[r["title"]][r["batch"]] += r["copies"]
         pockets[r["title"]] += r["pockets"]
         if r["check_note"]:
             checks[r["title"]] = r["check_note"]

@@ -19,13 +19,16 @@ In the database (the state you own):
   batch_photos each batch photo's grid of pockets (from pockets.py), and its frame if moved by hand
   pockets      what each pocket holds: per batch, photo and place (r1c1), what the reading decided (read_*), what
                each read said, and what it holds now (title, printing): the reading's, or a hand fix (fixed = 1),
-               which a new reading keeps
+               which a new reading keeps. cards: how many copies the pocket holds when that differs from its batch's
+               cards per pocket (1 to 4; NULL: the batch's number), which a new reading keeps while the pocket still
+               holds the same title
   batch_cards  what each batch's photos showed: pockets per title, counted from its pockets (a voted or fixed
-               pocket with a title). Copies are pockets x the batch's cards per pocket (pool.py)
+               pocket with a title). Copies are each counted pocket's cards: its own number, else the batch's cards
+               per pocket (batch_copies)
   corrections  hand fixes to a batch's reading: signed change in copies per title (not multiplied by cards per
                pocket). review: set when the batch was read again and its photos now show more (or, for a negative
-               fix, fewer) of that title, or when its cards per pocket changed (a positive fix), so the fix may count
-               them twice; cleared when the fix is changed or kept
+               fix, fewer) of that title, or when its cards per pocket or one of that title's pockets' cards changed
+               (a positive fix), so the fix may count them twice; cleared when the fix is changed or kept
   singles      copies added by hand (random buys) or taken off (lost, traded)
   set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
   assembled    decks you've built from your cards (their cards are in use)
@@ -48,7 +51,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 4  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards
+SCHEMA_VERSION = 5  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
+#                     5: pockets.cards
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -119,6 +123,7 @@ CREATE TABLE IF NOT EXISTS pockets (
   printing TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT,
+  cards INTEGER CHECK (cards BETWEEN 1 AND 4),
   PRIMARY KEY (batch, photo, pos));
 """
 COUNTED = "title != '' AND (fixed = 1 OR read_state = 'voted')"  # the pockets a batch's counts come from
@@ -158,7 +163,8 @@ def upgrade(con):
     for table, column, ddl in (("batches", "hints", "hints TEXT NOT NULL DEFAULT '{}'"),
                                ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
                                ("batches", "pocket_cards",
-                                "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)")):
+                                "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)"),
+                               ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)")):
         if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             try:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
@@ -242,8 +248,9 @@ def pending_pocket_cards(work):
 
 def import_batch(con, batch_slug, name=None):
     """Replace a batch's reading with its OCR run's result: its pockets (keeping hand-fixed ones, on photos still in
-    the batch) and the counts from them. The first import takes the batch's cards per pocket from its work folder; a
-    new reading keeps the one it has. Returns (pockets, titles)."""
+    the batch, and a pocket's own number of cards while it still holds the same card) and the counts from them. The
+    first import takes the batch's cards per pocket from its work folder; a new reading keeps the one it has. Returns
+    (pockets, titles)."""
     work = paths.RUNS / batch_slug
     f, pf = work / f"{batch_slug}-collection.csv", work / f"{batch_slug}-pockets.json"
     if not (f.exists() and pf.exists()):
@@ -263,6 +270,9 @@ def import_batch(con, batch_slug, name=None):
     photos = json.loads(pf.read_text())["photos"]
     fixes = rows(con, "SELECT photo, pos, title, printing, note, updated_at FROM pockets WHERE batch = ? AND fixed = 1",
                  batch_slug)
+    own = rows(con, f"SELECT photo, pos, title, cards FROM pockets WHERE batch = ? AND cards IS NOT NULL AND {COUNTED}",
+               batch_slug)
+    held = {r["title"]: r["copies"] for r in batch_copies(con, batch_slug)}  # copies per title, before the reading
     con.execute("DELETE FROM pockets WHERE batch = ?", (batch_slug,))
     con.execute("DELETE FROM batch_photos WHERE batch = ? AND frame = ''", (batch_slug,))
     for photo, g in photos.items():
@@ -287,6 +297,9 @@ def import_batch(con, batch_slug, name=None):
                     "fixed = 1, title = excluded.title, printing = excluded.printing, note = excluded.note, "
                     "updated_at = excluded.updated_at",
                     (batch_slug, x["photo"], x["pos"], x["title"], x["printing"], x["note"], x["updated_at"]))
+    own_kept = sum(con.execute(f"UPDATE pockets SET cards = ? WHERE batch = ? AND photo = ? AND pos = ? AND title = ? "
+                               f"AND {COUNTED}", (x["cards"], batch_slug, x["photo"], x["pos"], x["title"])).rowcount
+                   for x in own)  # a pocket's own number of cards: only while it holds the same card
     count_pockets(con, batch_slug, checks)
     if not kept:  # the counts must be the run's, card for card
         got = {r["title"]: r["pockets"] for r in con.execute(
@@ -297,26 +310,28 @@ def import_batch(con, batch_slug, name=None):
                              f"({sum(got.values())} against {sum(want.values())})")
     con.execute("UPDATE batches SET imported_at = ? WHERE slug = ?", (now(), batch_slug))
     after = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
-    flagged = flag_corrections(con, batch_slug, {r["title"]: r["pockets"] for r in before},
-                               {r["title"]: r["pockets"] for r in after})
+    flagged = flag_corrections(con, batch_slug, held, {r["title"]: r["copies"] for r in batch_copies(con, batch_slug)})
     log(con, "import-batch", batch=batch_slug, before=before, after=after,
         **({"hand_fixes_kept": kept, "hand_fixes_dropped": dropped} if kept or dropped else {}),
+        **({"own_cards_kept": own_kept, "own_cards_dropped": len(own) - own_kept} if own else {}),
         **({"corrections_to_review": flagged} if flagged else {}))
     return sum(r["pockets"] for r in after), len(after)
 
 
 def flag_corrections(con, batch_slug, was, now_):
-    """After a new reading: mark the batch's title corrections that may now count twice. A positive fix whose title
-    the photos now show more of (it may have been added because the photos missed it), or a negative one whose title
-    they show fewer of. Not changed by themselves: a fix can also be copies stacked behind the front card. A note
-    already there stays, the new one after it. Returns the titles marked."""
+    """After a new reading (was, now_: copies per title the photos show, before and after): mark the batch's title
+    corrections that may now count twice. A positive fix whose title the photos now show more of (it may have been
+    added because the photos missed it), or a negative one whose title they show fewer of; and a negative one that now
+    takes off more than they show. Not changed by themselves: a fix can also be copies stacked behind the front card.
+    A note already there stays, the new one after it. Returns the titles marked."""
     out = []
     for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
                          (batch_slug,)).fetchall():
         a, b, net = was.get(r["title"], 0), now_.get(r["title"], 0), r["net"]
         if (net > 0 and b > a) or (net < 0 and b < a):
-            note = (f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} "
-                    f"was made before that, so it may now count twice.")
+            why = ("now takes off more than that, so check it" if b + net < 0
+                   else "was made before that, so it may now count twice")
+            note = f"Read again on {now()[:10]}: the photos now show {b} (before: {a}). Your change of {net:+d} {why}."
             con.execute("UPDATE corrections SET review = CASE WHEN review = '' THEN ? ELSE review || ' ' || ? END "
                         "WHERE batch = ? AND title = ?", (note, note, batch_slug, r["title"]))
             out.append(r["title"])
@@ -325,23 +340,61 @@ def flag_corrections(con, batch_slug, was, now_):
 
 def flag_for_pocket_cards(con, batch_slug, was, now_):
     """After a batch's cards per pocket changed from was to now_: mark its title corrections that add copies, for titles
-    its photos show in a counted pocket (the number changes nothing for the others). Most were added for copies stacked
-    behind the front card, which the new number may now count; on a lower number, each counted pocket gives fewer
-    copies. A note already there stays, the new one after it. Not changed by themselves. Returns the titles marked."""
-    pockets = {r["title"]: r["pockets"] for r in con.execute(
-        "SELECT title, pockets FROM batch_cards WHERE batch = ?", (batch_slug,))}
+    its photos show in a counted pocket that follows the batch's number (the number changes nothing for the others:
+    pockets with their own number keep it). Most were added for copies stacked behind the front card, which the new
+    number may now count; on a lower number, each such pocket gives fewer copies. A note already there stays, the new
+    one after it. Not changed by themselves. Returns the titles marked."""
+    following = {r["title"]: r["pockets"] - r["own_pockets"] for r in batch_copies(con, batch_slug)}
+    return mark_positive(con, batch_slug, [t for t, n in following.items() if n],
+                         f"Cards per pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
+
+
+def flag_for_pocket(con, batch_slug, title, was, now_):
+    """After one counted pocket's cards changed from was to now_ (each its own number, else the batch's): mark the
+    batch's title corrections that add copies of its card, as flag_for_pocket_cards does. Returns the titles marked."""
+    return mark_positive(con, batch_slug, [title] if was != now_ else [],
+                         f"Cards in one {title} pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
+
+
+def mark_positive(con, batch_slug, titles, what, more):
+    """Mark the batch's corrections of these titles whose net change adds copies: what changed, then why to check.
+    more: the photos now give more copies (the fix may count them twice), else fewer. Returns the titles marked."""
     out = []
     for r in con.execute("SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title",
                          (batch_slug,)).fetchall():
-        if r["net"] <= 0 or not pockets.get(r["title"]):
+        if r["net"] <= 0 or r["title"] not in titles:
             continue
-        why = ("so it may now count twice" if now_ > was else "so check it still adds the copies you meant")
-        note = (f"Cards per pocket changed from {was} to {now_} on {now()[:10]}. Your change of {r['net']:+d} "
-                f"was made before that, {why}.")
+        why = "so it may now count twice" if more else "so check it still adds the copies you meant"
+        note = f"{what} Your change of {r['net']:+d} was made before that, {why}."
         con.execute("UPDATE corrections SET review = CASE WHEN review = '' THEN ? ELSE review || ' ' || ? END "
                     "WHERE batch = ? AND title = ?", (note, note, batch_slug, r["title"]))
         out.append(r["title"])
     return out
+
+
+def batch_copies(con, batch_slug=None):
+    """What each batch's photos show (one batch's, if given), per title: [{batch, title, pockets, check_note,
+    pocket_cards, own_pockets, own_cards, copies}]. pockets: its counted pockets; own_pockets: those with a number of
+    cards of their own, holding own_cards between them; copies: what its pockets hold (copies_at the batch's cards per
+    pocket). Corrections not counted. Computed, not stored: a change to a batch's number or a pocket's has nothing
+    else to keep in step."""
+    out = rows(con, f"""
+        SELECT c.batch, c.title, c.pockets, c.check_note, b.pocket_cards,
+               COUNT(p.cards) AS own_pockets, COALESCE(SUM(p.cards), 0) AS own_cards
+        FROM batch_cards c JOIN batches b ON b.slug = c.batch
+        LEFT JOIN pockets p ON p.batch = c.batch AND p.title = c.title AND p.cards IS NOT NULL
+                               AND (p.fixed = 1 OR p.read_state = 'voted')
+        {"WHERE c.batch = ?" if batch_slug else ""}
+        GROUP BY c.batch, c.title ORDER BY c.batch, c.title""", *([batch_slug] if batch_slug else []))
+    for r in out:
+        r["copies"] = copies_at(r, r["pocket_cards"])
+    return out
+
+
+def copies_at(r, per):
+    """The copies a batch_copies row's pockets hold at per cards per pocket for the batch (its pockets with their own
+    number hold that)."""
+    return (r["pockets"] - r["own_pockets"]) * per + r["own_cards"]
 
 
 def count_pockets(con, batch_slug, checks=None):

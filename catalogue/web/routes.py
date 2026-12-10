@@ -313,15 +313,18 @@ def photo(req):
 
 @route("POST", "/api/batches/([^/]+)/pockets")
 def pocket(req):
-    """One pocket's fix: {photo, pos, title, printing, note}, or {photo, pos, revert: true}."""
+    """One pocket's fix: {photo, pos, title, printing, note}, or {photo, pos, revert: true}; and/or {photo, pos,
+    cards}: the copies it holds, 1 to 4, or null for the batch's cards per pocket. Answers the pocket as it is now and
+    the batch's corrections (a change to its cards can mark one to check)."""
     name, body = req.part(1), req.body
     with LOCK:
         with writing() as con:
             changed = review.write_pocket(con, name, body)
         done = rebuilt(changed)
-    one = next(x for ph in review.batch_photos(name)["photos"] if ph["photo"] == body.get("photo")
+    now = review.batch_photos(name)
+    one = next(x for ph in now["photos"] if ph["photo"] == body.get("photo")
                for x in ph["pockets"] if x["pos"] == body.get("pos"))
-    return {"ok": True, "pocket": one, **done}
+    return {"ok": True, "pocket": one, "corrections": now["corrections"], **done}
 
 
 @route("POST", "/api/batches/([^/]+)/grid")

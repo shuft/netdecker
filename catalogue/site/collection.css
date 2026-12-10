@@ -174,6 +174,10 @@ main.wide { max-width: 1480px; }
   text-align: left; line-height: 1.25; font-size: 12px; border-left: 4px solid #2ea05a; }
 .pk .lbl b, .pk .lbl span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk .lbl span { color: #c9d1dc; font-size: 11px; }
+/* the copies a pocket counts, top left: the batch's number muted, a pocket's own in the blue of a change by hand */
+.pk .ncopies { position: absolute; top: 5px; left: 5px; padding: 0 6px; border-radius: 5px; background: rgba(14, 17, 22, .86); color: #c9d1dc;
+  font: 12px/20px system-ui, sans-serif; }
+.pk .ncopies.own { color: #4f8ef7; font-weight: 700; }
 .pk.voted { border-color: rgba(46, 160, 90, .85); }
 .pk.review { border-color: #e8a317; } .pk.review .lbl { border-left-color: #e8a317; }
 .pk.fixed { border-color: #4f8ef7; } .pk.fixed .lbl { border-left-color: #4f8ef7; }
@@ -229,7 +233,8 @@ main.wide { max-width: 1480px; }
 .pstate.fixed { background: var(--own); color: var(--accent); }
 .pstate.empty { background: var(--bg); color: var(--muted); }
 .pform { display: grid; gap: 6px; margin-bottom: 10px; }
-.pform label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pform label, .pform .label { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pform .seg { justify-self: start; }
 .pform input, .pform select { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background-color: var(--field); color: var(--ink); }
 .pact { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .pact .grow { flex: 1; }

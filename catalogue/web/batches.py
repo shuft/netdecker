@@ -18,11 +18,12 @@ MAX_FILES = 3000
 
 
 def batch_rows(con):
-    """slug -> a batch's row, with cards (its pockets' copies: pockets x cards per pocket; corrections not counted),
+    """slug -> a batch's row, with cards (the copies its pockets hold: db.batch_copies; corrections not counted),
     titles, and what its Review button counts."""
-    out = {r["slug"]: r for r in db.rows(con, """
-        SELECT b.*, COALESCE(SUM(c.pockets), 0) * b.pocket_cards AS cards, COUNT(c.title) AS titles
-        FROM batches b LEFT JOIN batch_cards c ON c.batch = b.slug GROUP BY b.slug""")}
+    out = {r["slug"]: {**r, "cards": 0, "titles": 0} for r in db.rows(con, "SELECT * FROM batches")}
+    for r in db.batch_copies(con):
+        out[r["batch"]]["cards"] += r["copies"]
+        out[r["batch"]]["titles"] += 1
     for r in con.execute("SELECT batch, SUM(read_state = 'review' AND fixed = 0) AS review, SUM(fixed) AS fixed, "
                          "SUM(read_state = 'voted' AND flag != '' AND flag != ? AND fixed = 0) AS flagged, "
                          "COUNT(*) AS pockets FROM pockets GROUP BY batch", (validate.SETTLED,)):
@@ -119,11 +120,11 @@ def finish_batch(name, job, work):
             return
         with LOCK:
             with writing() as con:
-                pockets, titles = db.import_batch(con, slug(name), name)
-                per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (slug(name),)).fetchone()[0]
+                _, titles = db.import_batch(con, slug(name), name)
+                cards = sum(r["copies"] for r in db.batch_copies(con, slug(name)))
             rebuild()
         with open(work / "process.log", "a") as fh:
-            fh.write(f"imported {pockets * per} cards ({titles} titles) into the collection; decks rebuilt\n")
+            fh.write(f"imported {cards} cards ({titles} titles) into the collection; decks rebuilt\n")
     except Exception as e:  # noqa: BLE001
         with open(work / "process.log", "a") as fh:
             fh.write(f"import failed: {e}\n")
@@ -168,8 +169,8 @@ def delete_batch(name, keep_cards):
                 db.log(con, "delete-batch", batch=s, name=name, row=dict(row),
                        cards=db.rows(con, "SELECT title, pockets, check_note FROM batch_cards WHERE batch = ?", s),
                        corrections=db.rows(con, "SELECT title, change, note FROM corrections WHERE batch = ?", s),
-                       fixed_pockets=db.rows(con, "SELECT photo, pos, read_title, title, printing, note FROM pockets "
-                                                  "WHERE batch = ? AND fixed = 1", s))
+                       fixed_pockets=db.rows(con, "SELECT photo, pos, read_title, title, printing, note, cards "
+                                                  "FROM pockets WHERE batch = ? AND (fixed = 1 OR cards IS NOT NULL)", s))
                 con.execute("DELETE FROM batches WHERE slug = ?", (s,))  # cascades to its cards and corrections
     if photos.is_dir():
         shutil.rmtree(photos)
@@ -181,14 +182,15 @@ def delete_batch(name, keep_cards):
 
 def batch_cards(name):
     """What a batch's photos showed and the corrections made to it, per title: read, the copies its pockets hold
-    (pockets x the batch's cards per pocket), and change, the copies added or taken off by hand."""
+    (db.batch_copies: each pocket's own number of cards, else the batch's cards per pocket), and change, the copies
+    added or taken off by hand."""
     lat = nrdb.latest()
     with reading() as con:
         s = processed_batch(con, name)
         per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
-        read = {r["title"]: r for r in db.rows(con, "SELECT title, pockets, check_note FROM batch_cards WHERE batch = ?", s)}
+        read = {r["title"]: r for r in db.batch_copies(con, s)}
         fixes = db.rows(con, "SELECT title, change, note, review FROM corrections WHERE batch = ? ORDER BY id", s)
-    out = {t: {"title": t, "read": r["pockets"] * per, "pockets": r["pockets"], "change": 0, "notes": [],
+    out = {t: {"title": t, "read": r["copies"], "pockets": r["pockets"], "change": 0, "notes": [],
                "check": r["check_note"], "review": ""} for t, r in read.items()}
     for f in fixes:
         r = out.setdefault(f["title"], {"title": f["title"], "read": 0, "pockets": 0, "change": 0, "notes": [],
@@ -210,9 +212,7 @@ def write_corrections(con, name, changes, note, keep=()):
     s = processed_batch(con, name)
     titles = set(nrdb.latest())
     note = (note or "").strip()[:200] or "user (corrections screen)"
-    per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
-    read = {r["title"]: r["pockets"] * per
-            for r in db.rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", s)}
+    read = {r["title"]: r["copies"] for r in db.batch_copies(con, s)}
     before = db.rows(con, "SELECT id, title, change, note FROM corrections WHERE batch = ? ORDER BY id", s)
     net = {}
     for r in before:
@@ -257,8 +257,8 @@ def pending_pocket_cards(work):
 def set_pocket_cards(name, cards):
     """Set how many cards each counted pocket of a batch holds (1 to 4), at any time. Before its first reading it's
     kept in runs/<slug>/pocket-cards.txt for the import; once read, in the database (the file kept in step while the
-    work folder is there), also after its photos were removed. A lower number is refused while a correction would
-    then take off more copies than the photos show. A change marks the batch's corrections that add copies for
+    work folder is there), also after its photos were removed. Pockets with a number of their own keep it. A lower
+    number is refused while a correction would then take off more copies than the photos show. A change marks the batch's corrections that add copies for
     review, and is logged. Returns ({pocket_cards, was, processed, corrections_to_review}, whether the collection
     changed)."""
     if type(cards) is not int or cards not in db.POCKET_CARDS:
@@ -288,10 +288,10 @@ def set_pocket_cards(name, cards):
             keep()
     else:
         with writing() as con:
-            short = [(r["title"], r["net"], r["pockets"] * cards) for r in con.execute(
-                "SELECT f.title, SUM(f.change) AS net, COALESCE(c.pockets, 0) AS pockets FROM corrections f "
-                "LEFT JOIN batch_cards c ON c.batch = f.batch AND c.title = f.title WHERE f.batch = ? "
-                "GROUP BY f.title ORDER BY f.title", (s,)) if r["net"] + r["pockets"] * cards < 0]
+            shown = {r["title"]: db.copies_at(r, cards) for r in db.batch_copies(con, s)}
+            short = [(r["title"], r["net"], shown.get(r["title"], 0)) for r in con.execute(
+                "SELECT title, SUM(change) AS net FROM corrections WHERE batch = ? GROUP BY title ORDER BY title", (s,))
+                if r["net"] + shown.get(r["title"], 0) < 0]
             if short:
                 raise ValueError("; ".join(f"{t}'s change of {net:+d} would take off more copies than the photos show "
                                            f"at {cards} per pocket ({shown})" for t, net, shown in short)
