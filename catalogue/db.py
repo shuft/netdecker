@@ -50,7 +50,8 @@ diffable): back up those, not the live file. And backups/<db>-<day>.db: the coll
 of the last 14 days that had changes (keep_day), for when a mistake has already reached the snapshot. To restore:
 stop the app, copy the snapshot (or a day's copy) over netdecker.db, delete netdecker.db-wal and netdecker.db-shm,
 start the app. The switch to photos first (schema 7) first saves backups/<db>-before-switch.db: the collection as
-it was.
+it was (when that file is there already, it's kept, and the new copy's name has the time in it). A copy from before
+the switch is switched again when the app opens it.
 """
 import csv, json, os, shutil, sqlite3, sys, threading, time
 from datetime import date
@@ -171,9 +172,8 @@ def connect(path=None):
     if key not in _ready:
         with _ready_lock:
             if key not in _ready:
-                con.execute("PRAGMA journal_mode = WAL")  # kept in the file: once is enough
-                con.executescript(SCHEMA)
                 upgrade(con, path)
+                con.execute("PRAGMA journal_mode = WAL")  # kept in the file: once is enough
                 _ready.add(key)
     return con
 
@@ -190,8 +190,7 @@ def read_only(path=None, older=False, immutable=False):
     uri = f"{path.resolve().as_uri()}?mode=ro"
     wal = path.with_name(path.name + "-wal")
     if immutable and wal.is_file() and wal.stat().st_size:
-        raise RuntimeError(f"{path} has changes not yet written into it ({wal.name}): read a copy of the app's "
-                           f"snapshot instead, or stop the app first")
+        raise RuntimeError(f"{path} is open in the app, or wasn't closed cleanly: run this on a copy of a snapshot.")
     con = sqlite3.connect(uri + ("&immutable=1" if immutable else ""), uri=True, timeout=15)
     try:
         version = schema_version(con)
@@ -229,13 +228,16 @@ def newer_schema(version):
 
 
 def upgrade(con, path=None):
-    """Bring a database made by an older version up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds new tables;
-    new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong. path:
-    the database's file, beside which the switch to photos first saves its backup (none: no backup, for a copy in
-    memory)."""
+    """Bring a database made by an older version (or a new one) up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds
+    new tables; new columns need ALTER TABLE). A database from a newer version is refused: this code would get it
+    wrong. path: the database's file. Before anything changes, a database the switch to photos first will move sets or
+    set checks out of is saved beside it (backup_before_switch; no path: no backup, for a copy in memory)."""
+    if schema_version(con) > SCHEMA_VERSION:
+        raise RuntimeError(newer_schema(schema_version(con)))
+    if path:
+        backup_before_switch(con, path)
+    con.executescript(SCHEMA)
     row = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    if row and int(row["value"]) > SCHEMA_VERSION:
-        raise RuntimeError(newer_schema(row["value"]))
     for table, column, ddl in (("batches", "hints", "hints TEXT NOT NULL DEFAULT '{}'"),
                                ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
                                ("batches", "pocket_cards",
@@ -248,7 +250,7 @@ def upgrade(con, path=None):
                 if "duplicate column" not in str(e):
                     raise
     singles_by_set(con)
-    photos_first(con, path)
+    photos_first(con)
     if not row or int(row["value"]) < SCHEMA_VERSION:
         con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (str(SCHEMA_VERSION),))
@@ -277,11 +279,11 @@ def singles_by_set(con):
         raise
 
 
-def photos_first(con, path=None):
+def photos_first(con):
     """Schema 7: the photos are the source of truth (switch.py). Every set and set check moves to products_before and
-    set_checks_before, after a backup of the database as it was (backups/<db>-before-switch.db, beside path), with a
-    report of the cards whose copies drop. One transaction, schema 7 included: a connection that got there first
-    leaves nothing to do. A new database has nothing to move."""
+    set_checks_before, with a report of the cards whose copies drop (upgrade has saved the database as it was
+    first). One transaction, schema 7 included: a connection that got there first leaves nothing to do. A new database
+    has nothing to move."""
     if schema_version(con) >= 7:
         return
     con.commit()
@@ -289,7 +291,7 @@ def photos_first(con, path=None):
     try:
         if schema_version(con) < 7:
             import switch
-            switch.move(con, path)
+            switch.move(con)
             con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '7') "
                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         con.commit()
@@ -299,10 +301,39 @@ def photos_first(con, path=None):
 
 
 def before_switch_file(path):
-    """Where the switch to photos first keeps the database as it was: backups/<db>-before-switch.db, beside it. Not a
-    day's copy: keep_day never removes it."""
+    """Where the switch to photos first keeps the database as it was: backups/<db>-before-switch.db, beside it; when
+    that's there already (an earlier switch, or one that didn't finish), it's kept, and the new copy's name has the
+    time in it: <db>-before-switch-<YYYYMMDD-HHMMSS>.db. Not a day's copy: keep_day never removes one."""
     path = Path(path)
-    return path.parent / "backups" / f"{path.stem}-before-switch.db"
+    file = path.parent / "backups" / f"{path.stem}-before-switch.db"
+    n, stamp = 1, time.strftime("%Y%m%d-%H%M%S")
+    while file.exists():
+        file = file.with_name(f"{path.stem}-before-switch-{stamp}{'' if n == 1 else f'-{n}'}.db")
+        n += 1
+    return file
+
+
+def backup_before_switch(con, path):
+    """At the start of upgrade, before anything changes: a database below schema 7 with sets or set checks (the switch
+    to photos first moves them out) is copied to before_switch_file(path) (SQLite's backup API, then an atomic
+    rename). Returns the file, or None with nothing to save."""
+    if schema_version(con) >= 7:
+        return None
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not sum(con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("products", "set_checks") if t in tables):
+        return None
+    file = before_switch_file(path)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = file.with_name(file.name + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    out = sqlite3.connect(str(tmp))
+    try:
+        con.backup(out)
+    finally:
+        out.close()
+    os.replace(tmp, file)
+    return file
 
 
 def rows(con, sql, *args):

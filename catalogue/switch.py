@@ -6,12 +6,14 @@ are the source of truth (pool.py), and a manually added set is one that isn't in
 photos'. So the switch moves every set and set check out (to products_before and set_checks_before, with moved_at),
 and you put back, as manually added, the sets that really aren't in a binder.
 
-move(con, path)     the switch itself, run by db.photos_first inside its transaction: a backup of the database as it
-                    was, then every set and set check moved; the cards whose copies drop (before: the old count,
-                    classic; after: the new one, pool.card_pool) kept as meta.switch, and logged as one switch change
-view(con)           the switch as GET /api/switch gives it: {at, sets, drops, dismissed}; at None when there was none
-restore(con, codes) the sets named back as manually added, with their set checks and no evidence note; logged.
-                    Their rows in products_before stay, for the record
+move(con)           the switch itself, run by db.photos_first inside its transaction (db.upgrade has saved the
+                    database as it was first): every set and set check moved; the cards whose copies drop (before:
+                    the old count, classic; after: the new one, pool.card_pool) kept as meta.switch, and logged as
+                    one switch change
+view(con)           the switch as GET /api/switch gives it: {at, sets, drops, dismissed}; at None when there was none.
+                    The drops' after is the count now: a card no longer below its old count isn't listed
+restore(con, codes) the sets named back as manually added, with their set checks (a card already checked in that set
+                    keeps its check) and no evidence note; logged. Their rows in products_before stay, for the record
 dismiss(con)        the notice about the switch hidden (settings.switch_dismissed)
 preview(path)       what the switch would do to a database, without writing anything: read immutable, copied into
                     memory, and switched there
@@ -22,7 +24,7 @@ Usage: switch.py --preview [<db path>] [--json]
   no upgrade, no -wal or -shm file. A database with changes still in its -wal file is refused: copy the app's
   snapshot and read that instead.
 """
-import json, os, sqlite3, sys
+import json, sqlite3, sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -63,35 +65,15 @@ def drops(before, after):
     return sorted(out, key=lambda d: (d["after"] - d["before"], d["title"]))
 
 
-def save_backup(path, file):
-    """The database at path as last committed, to file: SQLite's backup API, through a connection of its own (SQLite
-    won't copy through one that's writing), then an atomic rename. Under the switch's write lock, the last commit is
-    the database as the switch found it."""
-    file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = file.with_name(file.name + ".tmp")
-    if tmp.exists():
-        tmp.unlink()
-    src, out = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=15), sqlite3.connect(str(tmp))
-    try:
-        src.backup(out)
-    finally:
-        out.close()
-        src.close()
-    os.replace(tmp, file)
-
-
-def move(con, path=None):
+def move(con):
     """The switch, inside the caller's transaction (db.photos_first, which holds the write lock): with sets or set
-    checks to move, the database (path: its file; None: no backup, for a copy in memory) is saved first, as
-    db.before_switch_file names it; then the cards whose copies drop are worked out, every products and set_checks row
-    is moved to products_before and set_checks_before, and the report is kept (meta.switch) and logged. Returns the
-    report, or None with nothing to move."""
+    checks to move, the cards whose copies drop are worked out, every products and set_checks row is moved to
+    products_before and set_checks_before, and the report is kept (meta.switch) and logged. The backup of the database
+    as it was is db.upgrade's, made before anything changed. Returns the report, or None with nothing to move."""
     sets = db.rows(con, "SELECT code, kind, count, name, evidence FROM products ORDER BY rowid")
     checks = db.rows(con, "SELECT code, title, owned, note, updated_at FROM set_checks ORDER BY code, title")
     if not sets and not checks:
         return None
-    if path:
-        save_backup(path, db.before_switch_file(path))
     try:
         before, why = classic(con), ""
     except (OSError, ValueError, KeyError) as e:  # no card data, or a card it doesn't have: move anyway, say why
@@ -144,17 +126,29 @@ def moved(con):
     return list(sets.values()), stray
 
 
+def drops_now(con, r):
+    """The report's drops with after as the copies owned now (pool.card_pool): a card owned at its old count or more
+    again (a set added back, copies manually added) is left out. Biggest drop first. The report's own after if the
+    count can't be worked out (no card data)."""
+    try:
+        now = {t: x["copies"] for t, x in pool.card_pool(con).items()}
+    except (OSError, ValueError, KeyError):
+        return r.get("drops") or []
+    return drops({d["title"]: d["before"] for d in r.get("drops") or []}, now)
+
+
 def view(con):
     """GET /api/switch: {at, sets: [{code, name, kind, count, restored, checks: [{title, owned, note}]}],
-    drops: [{title, before, after}], dismissed}. restored: the set is manually added now. at is None, and the lists
-    empty, when there was no switch; drops_error says why the drops weren't worked out, when they weren't."""
+    drops: [{title, before, after}], dismissed}. restored: the set is manually added now. drops: before, the old
+    count; after, the copies owned now (drops_now). at is None, and the lists empty, when there was no switch;
+    drops_error says why the drops weren't worked out, when they weren't."""
     r = report(con)
     if not r:
         return {"at": None, "sets": [], "drops": [], "dismissed": False}
     owned = {x["code"] for x in con.execute("SELECT code FROM products")}
     sets, _ = moved(con)
     dismissed = con.execute("SELECT value FROM settings WHERE key = ?", (DISMISSED,)).fetchone()
-    return {"at": r["at"], "dismissed": bool(dismissed), "drops": r.get("drops") or [],
+    return {"at": r["at"], "dismissed": bool(dismissed), "drops": drops_now(con, r),
             **({"drops_error": r["drops_error"]} if r.get("drops_error") else {}),
             "sets": [{"code": s["code"], "name": s["name"], "kind": s["kind"], "count": s["count"],
                       "restored": s["code"] in owned,
@@ -163,7 +157,8 @@ def view(con):
 
 def restore(con, codes):
     """Put the sets named (codes: [code]) back as manually added, as the switch moved them, with their set checks; one
-    change logged. The old evidence note (why the set counted as owned) is cleared: it's manually added now. Refused (ValueError), changing nothing: a code the switch didn't move, one already manually added,
+    change logged. The old evidence note (why the set counted as owned) is cleared: it's manually added now. A card
+    already checked in that set (a set_checks row made since) keeps its check: the moved one isn't put over it. Refused (ValueError), changing nothing: a code the switch didn't move, one already manually added,
     one the card data doesn't have, or one named twice. Their rows in products_before stay. Returns the sets put
     back."""
     if not (isinstance(codes, list) and codes and all(isinstance(c, str) for c in codes)):
@@ -180,7 +175,7 @@ def restore(con, codes):
             raise ValueError(f"{sets[code]['name']} is already manually added.")
         if code not in known:
             raise ValueError(f"{sets[code]['name']} isn't in the card data")
-    back, checks, before = [], [], []
+    back, checks, kept = [], [], []
     for code in codes:
         s = sets[code]
         con.execute("INSERT INTO products (code, kind, count, name, evidence) VALUES (?, ?, ?, ?, ?)",
@@ -189,12 +184,12 @@ def restore(con, codes):
         for c in s["checks"]:
             prev = con.execute("SELECT * FROM set_checks WHERE code = ? AND title = ?", (code, c["title"])).fetchone()
             if prev:
-                before.append(dict(prev))
-            con.execute("INSERT INTO set_checks (code, title, owned, note, updated_at) VALUES (?, ?, ?, ?, ?) "
-                        "ON CONFLICT (code, title) DO UPDATE SET owned = excluded.owned, note = excluded.note, "
-                        "updated_at = excluded.updated_at", (code, c["title"], c["owned"], c["note"], c["updated_at"]))
+                kept.append(dict(prev))
+                continue
+            con.execute("INSERT INTO set_checks (code, title, owned, note, updated_at) VALUES (?, ?, ?, ?, ?)",
+                        (code, c["title"], c["owned"], c["note"], c["updated_at"]))
             checks.append({"code": code, **c})
-    db.log(con, "switch-restore", sets=back, checks=checks, **({"checks_before": before} if before else {}))
+    db.log(con, "switch-restore", sets=back, checks=checks, **({"checks_kept": kept} if kept else {}))
     return back
 
 
@@ -213,8 +208,8 @@ def dismiss(con):
 def preview(path=None):
     """What the switch does to the database at path (paths.DB unless given), worked out without writing anything:
     the file is read immutable (db.read_only), copied into memory, and brought up to date there. Returns
-    {path, schema, done, at, sets, drops, stray_checks}: schema its version; done: it was already switched (at: when;
-    the rest as it was then)."""
+    {path, schema, done, moves, at, sets, drops, stray_checks}: schema its version; done: it's at schema 7 already;
+    moves: the switch moves something (done: moved; at: when; the rest as it is now)."""
     path = Path(path or db.DB)
     src = db.read_only(path, older=True, immutable=True)
     try:
@@ -225,10 +220,10 @@ def preview(path=None):
         src.close()
     mem.row_factory = sqlite3.Row
     if version < db.SCHEMA_VERSION:
-        mem.executescript(db.SCHEMA)
         db.upgrade(mem)
     v = view(mem)
-    out = {"path": str(path), "schema": version, "done": version >= 7, "at": v["at"] if version >= 7 else None,
+    out = {"path": str(path), "schema": version, "done": version >= 7, "moves": v["at"] is not None,
+           "at": v["at"] if version >= 7 else None,
            "sets": v["sets"], "drops": v["drops"], "stray_checks": [{k: c[k] for k in ("code", "title", "owned", "note")}
                                                                    for c in moved(mem)[1]]}
     if v.get("drops_error"):
@@ -239,6 +234,9 @@ def preview(path=None):
 
 def print_preview(r):
     """preview's answer as text."""
+    if not r["moves"]:
+        print(f"{r['path']}: schema {r['schema']}, nothing {'was' if r['done'] else 'would be'} moved.")
+        return
     print(f"{r['path']}: schema {r['schema']}"
           + (f", switched to photos first on {r['at']}: it moved" if r["done"] else ". The switch to photos first would move"))
     n = sum(len(s["checks"]) for s in r["sets"]) + len(r["stray_checks"])

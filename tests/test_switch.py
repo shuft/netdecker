@@ -140,7 +140,7 @@ class MigrationTest(unittest.TestCase):
                           detail["drops"]), (["core", "2015-world-champion-corp-deck"], [("core", "Hedge Fund", 2)], DROPS))
 
     def test_the_drops_are_the_old_count_against_the_new(self):
-        old = sqlite3.connect(db.before_switch_file(self.path))
+        old = sqlite3.connect(self.path.parent / "backups" / "t-before-switch.db")
         old.row_factory = sqlite3.Row
         self.assertEqual(switch.classic(old), CLASSIC)
         old.close()
@@ -150,14 +150,48 @@ class MigrationTest(unittest.TestCase):
 
     def test_the_database_as_it_was_is_kept(self):
         backup = self.path.parent / "backups" / "t-before-switch.db"
-        self.assertEqual(db.before_switch_file(self.path), backup)
         old = sqlite3.connect(backup)
         self.assertEqual(old.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "6")
+        self.assertIsNone(old.execute("SELECT 1 FROM sqlite_master WHERE name = 'products_before'").fetchone())
         self.assertEqual(old.execute("SELECT code, count FROM products ORDER BY rowid").fetchall(),
                          [("core", 1), ("2015-world-champion-corp-deck", 1)])
         self.assertEqual(old.execute("SELECT count(*) FROM set_checks").fetchone()[0], 1)
         old.close()
         self.assertEqual(list(backup.parent.glob("t-????-??-??.db")), [])  # not a day's copy: keep_day leaves it
+
+    def test_a_backup_already_there_is_kept(self):
+        path = v6_database()
+        first = path.parent / "backups" / "t-before-switch.db"
+        first.parent.mkdir()
+        first.write_bytes(b"an earlier copy")
+        db.connect(path).close()
+        self.assertEqual(first.read_bytes(), b"an earlier copy")
+        new = [f for f in first.parent.iterdir() if f != first]
+        self.assertEqual(len(new), 1)
+        self.assertRegex(new[0].name, r"^t-before-switch-\d{8}-\d{6}\.db$")
+        old = sqlite3.connect(new[0])
+        self.assertEqual(old.execute("SELECT count(*) FROM products").fetchone()[0], 2)
+        old.close()
+
+    def test_the_backup_is_made_before_anything_changes(self):
+        start = schema_6().index("CREATE TABLE IF NOT EXISTS singles")
+        schema5 = (schema_6()[:start] + "CREATE TABLE IF NOT EXISTS singles (title TEXT PRIMARY KEY, copies INTEGER NOT "
+                   "NULL, note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)" + schema_6()[schema_6().index(";", start):])
+        path = Path(tempfile.mkdtemp(dir=support.TMP)) / "t.db"
+        old = sqlite3.connect(path)
+        old.executescript(schema5 + "INSERT INTO meta VALUES ('schema_version', '5');"
+                          "INSERT INTO products (code, kind, count, name) VALUES ('core', 'pack', 1, 'Core Set');"
+                          "INSERT INTO singles VALUES ('Wotan', 1, '', '2026-01-01T10:00:00');")
+        old.commit()
+        old.close()
+        con = db.connect(path)
+        self.assertEqual((db.schema_version(con), [r[0] for r in con.execute("SELECT code FROM products_before")]),
+                         (7, ["core"]))
+        old = sqlite3.connect(path.parent / "backups" / "t-before-switch.db")  # as schema 5 left it
+        self.assertEqual(old.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "5")
+        self.assertEqual([r[1] for r in old.execute("PRAGMA table_info(singles)")], ["title", "copies", "note", "updated_at"])
+        self.assertEqual(old.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE '%_before'").fetchone()[0], 0)
+        old.close()
 
     def test_it_runs_once(self):
         con = reopen(self.path)
@@ -221,6 +255,23 @@ class RestoreTest(unittest.TestCase):
         last = json.loads(self.con.execute("SELECT detail FROM changes WHERE action = 'switch-restore'").fetchone()[0])
         self.assertEqual(([s["code"] for s in last["sets"]], [c["title"] for c in last["checks"]]), (["core"], ["Hedge Fund"]))
 
+    def test_a_check_made_since_is_kept(self):
+        with self.con:
+            self.con.execute("INSERT INTO set_checks (code, title, owned, note, updated_at) "
+                             "VALUES ('core', 'Hedge Fund', 0, 'all gone', '2026-12-01T10:00:00')")
+            switch.restore(self.con, ["core"])
+        self.assertEqual(db.rows(self.con, "SELECT title, owned, note FROM set_checks"),
+                         [{"title": "Hedge Fund", "owned": 0, "note": "all gone"}])
+        last = json.loads(self.con.execute("SELECT detail FROM changes WHERE action = 'switch-restore'").fetchone()[0])
+        self.assertEqual((last["checks"], [c["owned"] for c in last["checks_kept"]]), ([], [0]))
+
+    def test_the_drops_are_worked_out_now(self):
+        with self.con:
+            switch.restore(self.con, ["core"])
+        d = {x["title"]: (x["before"], x["after"]) for x in switch.view(self.con)["drops"]}
+        self.assertEqual(d, {"Hedge Fund": (5, 1 + 2), "Enigma": (6, 1 + 3)})  # core's own cards are all back
+        self.assertEqual(switch.report(self.con)["drops"], DROPS)  # the record as it was
+
     def test_refused_changing_nothing(self):
         with self.con:
             switch.restore(self.con, ["2015-world-champion-corp-deck"])
@@ -276,6 +327,12 @@ class PreviewTest(unittest.TestCase):
         text = self.run_preview(path).stdout
         self.assertRegex(text, r"schema 7, switched to photos first on \d{4}-\d\d-\d\dT[\d:]+: it moved\n2 sets")
         self.assertIn("Cards whose copies dropped: 10 cards", text)
+        self.assertEqual(self.run_preview(Path(tempfile.mkdtemp(dir=support.TMP)) / "none.db").returncode, 1)
+        fresh = Path(tempfile.mkdtemp(dir=support.TMP)) / "t.db"
+        db.connect(fresh).close()
+        self.assertEqual(self.run_preview(fresh).stdout, f"{fresh}: schema 7, nothing was moved.\n")
+        empty = v6_database(rows=V6_ROWS.split("INSERT INTO products")[0])
+        self.assertEqual(self.run_preview(empty).stdout, f"{empty}: schema 6, nothing would be moved.\n")
 
     def test_a_database_with_changes_in_its_wal_file_is_refused(self):
         path = v6_database()
@@ -287,7 +344,7 @@ class PreviewTest(unittest.TestCase):
         try:
             out = self.run_preview(path)
             self.assertEqual((out.returncode, out.stdout), (1, ""))
-            self.assertIn("changes not yet written into it", out.stderr)
+            self.assertIn("is open in the app, or wasn't closed cleanly: run this on a copy of a snapshot.", out.stderr)
             self.assertNotIn("Traceback", out.stderr)
         finally:
             con.close()
