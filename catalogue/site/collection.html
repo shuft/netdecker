@@ -20,8 +20,8 @@
   <button class="theme" id="theme"></button>
 </header>
 <nav class="views" id="views" hidden>
-  <a href="#sets" data-view="sets">My sets<span class="dot" id="dirtydot" hidden></span></a>
-  <a href="#singles" data-view="singles">Singles<span class="dot" id="sdirtydot" hidden></span></a>
+  <a href="#sets" data-view="sets">Sets<span class="dot" id="setsdot" hidden></span></a>
+  <a href="#cards" data-view="cards">Cards<span class="dot" id="cardsdot" hidden></span></a>
   <a href="#add" data-view="add">Add cards</a>
 </nav>
 </div>
@@ -59,14 +59,6 @@
       <div class="cards" id="batches"></div>
     </div>
   </div>
-  <div id="view-singles" hidden>
-    <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
-      traded for one at a time. Cards found in your binder photos are counted already and listed here, so press + only
-      for copies the photos didn't show. Press − below zero for cards you've lost or given away.</p>
-    <section id="mysingles"></section>
-    <div class="toolbar"><input type="search" id="sq" placeholder="Find a card to add, by name"></div>
-    <section id="sresults" hidden></section>
-  </div>
   <div id="view-batch" hidden>
     <p class="aside crumb"><a class="back" href="#add/history">← Import history</a></p>
     <div class="rhead"><h2 id="rtitle"></h2><span class="n" id="rmeta"></span></div>
@@ -95,7 +87,7 @@
               <h4>What the outlines mean</h4>
               <span><i class="agree"></i>The reads agree</span>
               <span><i class="check"></i>To check</span>
-              <span><i class="mine"></i>Changed by you</span>
+              <span><i class="mine"></i>Manually changed</span>
               <span><i class="empty"></i>Empty sleeve</span>
               <span><i class="bang">!</i>Read differently when the card was read on its own</span>
             </section>
@@ -125,18 +117,45 @@
       are how many copies of each card are in this batch.</p>
     <div class="toolbar">
       <input type="search" id="bq" placeholder="Find a card in this batch, or one the photos missed">
-      <label><input type="checkbox" id="bfixed"> Changed by you only</label>
+      <label><input type="checkbox" id="bfixed"> Manually changed only</label>
     </div>
     <section id="bcards"></section>
     <section id="bother" hidden></section>
     </div>
   </div>
   <div id="view-sets">
-  <div class="toolbar">
-    <input type="search" id="q" placeholder="Filter sets and packs">
-    <label><input type="checkbox" id="ownedOnly"> Owned only</label>
+    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a><a href="#sets/missing" data-sub="missing">Missing</a></nav>
+    <div id="sets-found">
+      <section class="fsets" id="fsets"></section>
+      <div popover id="tip_found" class="tipbox">The sets are worked out from the cards in your photos, and a set's missing
+        cards are the ones your photos don't show.</div>
+    </div>
+    <div id="sets-added" hidden>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Filter sets">
+      <label><input type="checkbox" id="ownedOnly"> Owned only</label>
+    </div>
+    <div id="sets"></div>
+    </div>
+    <div id="sets-missing" hidden>
+      <div class="toolbar"><input type="search" id="mq" placeholder="Filter cards"></div>
+      <section class="fsets" id="missingcards"></section>
+    </div>
   </div>
-  <div id="sets"></div>
+  <div id="view-cards" hidden>
+    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
+    <div id="cards-all">
+      <div class="toolbar"><input type="search" id="aq" placeholder="Filter cards"></div>
+      <section class="fsets" id="allcards"></section>
+    </div>
+    <div id="cards-added" hidden>
+      <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
+        traded for one at a time. Cards found in your binder photos are counted already and listed here, so press + only
+        for copies the photos didn't show. Press − below zero for cards you've lost or given away.</p>
+      <section id="mysingles"></section>
+      <div class="toolbar"><input type="search" id="sq" placeholder="Find a card to add, by name"></div>
+      <section id="sresults" hidden></section>
+    </div>
   </div>
 </main>
 

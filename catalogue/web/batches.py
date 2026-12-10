@@ -1,7 +1,7 @@
 """Photo batches: the list, uploading a zip of photos, reading a batch (run-binder.sh as a background job, then its
 result imported), deleting one, its cards per pocket, and the title corrections made to what a batch's photos showed.
 """
-import json, os, shutil, subprocess, tempfile, threading, time, zipfile
+import json, os, re, shutil, subprocess, tempfile, threading, time, zipfile
 from pathlib import Path
 
 import db, nrdb, ocr, paths, validate
@@ -17,9 +17,13 @@ MAX_UNPACKED = 4 * 1024**3        # what a zip may unpack to (photos hardly comp
 MAX_FILES = 3000
 
 
+FLAGGED = "read_state = 'voted' AND flag != '' AND flag != ? AND fixed = 0"  # a counted pocket to check (? validate.SETTLED)
+
+
 def batch_rows(con):
     """slug -> a batch's row, with cards (the copies its pockets hold: db.batch_copies; corrections not counted),
-    titles, what its Review button counts, and its unchecked cards: pockets the reading couldn't settle (review, not
+    titles, what its Review button counts (to_check: pick_set counts the counted cards whose set the reading missed,
+    nrdb.set_unknown, unless flagged already), and its unchecked cards: pockets the reading couldn't settle (review, not
     fixed), not in the collection until checked, and the cards they'd hold at the batch's cards per pocket (such a
     pocket has no number of its own)."""
     out = {r["slug"]: {**r, "cards": 0, "titles": 0} for r in db.rows(con, "SELECT * FROM batches")}
@@ -27,15 +31,20 @@ def batch_rows(con):
         out[r["batch"]]["cards"] += r["copies"]
         out[r["batch"]]["titles"] += 1
     for r in con.execute("SELECT batch, SUM(read_state = 'review' AND fixed = 0) AS review, SUM(fixed) AS fixed, "
-                         "SUM(read_state = 'voted' AND flag != '' AND flag != ? AND fixed = 0) AS flagged, "
+                         f"SUM({FLAGGED}) AS flagged, "
                          "COUNT(*) AS pockets FROM pockets GROUP BY batch", (validate.SETTLED,)):
         if r["batch"] in out:
             out[r["batch"]].update(review=r["review"], fixed=r["fixed"], pockets=r["pockets"], flagged=r["flagged"])
     for r in con.execute("SELECT batch, COUNT(DISTINCT title) AS n FROM corrections WHERE review != '' GROUP BY batch"):
         if r["batch"] in out:
             out[r["batch"]]["fix_checks"] = r["n"]
-    for r in out.values():   # what the batch's Review button counts: pockets the app wasn't sure of, fixes to recheck
-        r["to_check"] = (r.get("review") or 0) + (r.get("flagged") or 0) + (r.get("fix_checks") or 0)
+    for r in db.rows(con, f"SELECT batch, title, printing FROM pockets WHERE {db.COUNTED} AND NOT ({FLAGGED})",
+                     validate.SETTLED):   # counted cards whose set the reading missed (not flagged: those count already)
+        if r["batch"] in out and nrdb.set_unknown(r["title"], r["printing"]):
+            out[r["batch"]]["pick_set"] = out[r["batch"]].get("pick_set", 0) + 1
+    for r in out.values():   # what the batch's Review button counts: pockets the app wasn't sure of, fixes to recheck,
+        r["to_check"] = ((r.get("review") or 0) + (r.get("flagged") or 0) + (r.get("fix_checks") or 0)   # sets to pick
+                         + (r.get("pick_set") or 0))
         r["unchecked"] = r.get("review") or 0
         r["unchecked_cards"] = r["unchecked"] * r["pocket_cards"]
     return out
@@ -86,6 +95,16 @@ def batches():
     return out
 
 
+IMPORTED = re.compile(r"imported \d+ cards \((\d+) titles\) into the collection; decks rebuilt")  # process.log's last line
+
+
+def shown_log(line):
+    """A process.log line as the page shows it: the import's own line in short ("Imported 9 cards", the distinct
+    cards); any other line as it is. The file keeps the full line."""
+    m = IMPORTED.fullmatch(line)
+    return f"Imported {m[1]} card{'' if m[1] == '1' else 's'}" if m else line
+
+
 def batch_status(name):
     work = paths.work(name)
     reads = {r: len(list((work / r).glob("*.json"))) if (work / r).is_dir() else 0 for r in paths.READS}
@@ -95,7 +114,7 @@ def batch_status(name):
         r = con.execute("SELECT imported_at FROM batches WHERE slug = ?", (slug(name),)).fetchone()
     return {"name": name, "photos": photo_count(paths.PHOTOS / name), "reads": reads,
             "running": name in BUSY, "exit": job.poll() if job and name not in BUSY else None,
-            "processed": bool(r and r["imported_at"]), "log": log}
+            "processed": bool(r and r["imported_at"]), "log": [shown_log(x) for x in log]}
 
 
 def start_batch(name, side="", hints=None):
@@ -242,7 +261,7 @@ def write_corrections(con, name, changes, note, keep=()):
     done = 0
     for t, n in sorted(changes.items()):
         if t not in titles:
-            raise ValueError(f"no card titled {t!r}")
+            raise ValueError(f"no card called {t!r}")
         n = int(n)
         if not -99 <= n <= 99 or read.get(t, 0) + n < 0:
             raise ValueError(f"{t}: {read.get(t, 0)} read from the photos, so the change must be "
@@ -284,7 +303,7 @@ def set_pocket_cards(name, cards):
     review, and is logged. Returns ({pocket_cards, was, processed, corrections_to_review}, whether the collection
     changed)."""
     if type(cards) is not int or cards not in db.POCKET_CARDS:
-        raise ValueError("cards per pocket: a whole number from 1 to 4")
+        raise ValueError("copies in each pocket: a whole number from 1 to 4")
     s = slug(name)
     photos, work = paths.PHOTOS / name, paths.RUNS / s
     with reading() as con:

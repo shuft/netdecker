@@ -151,7 +151,7 @@ function missingCards(d) {
     .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in an assembled deck)" : ""}`).join(", ");
 }
 function statusBadge(d) {
-  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${d.short} card${d.short > 1 ? "s" : ""} also in another assembled deck</span>` : "");
+  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another assembled deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -330,7 +330,7 @@ function where(t, q, d) {
     const first = c.binders.split(" ")[0].split(":")[0];
     return { key: first, label: c.binders.split(" ").map((x) => BINDER(x.split(":")[0])).join(", ") };
   }
-  if (c.confirmed >= q) return { key: "zx-confirmed", label: "owned, not in binders" };   // you checked enough copies in My sets
+  if (c.confirmed >= q) return { key: "zx-confirmed", label: "not in your binders" };   // owned: you checked enough copies of a set you added
   return { key: "zy-unseen", label: "not in binder photos (in a pre-made deck?)" };
 }
 
@@ -355,7 +355,7 @@ function cardsTab(d) {
 function pullTab(d) {
   const groups = {};
   for (const [t, q] of d.cards) (groups[where(t, q, d).key] ||= []).push([t, q]);
-  const label = (k) => k === "zx-confirmed" ? "Owned, not in binders: you checked them in My sets"
+  const label = (k) => k === "zx-confirmed" ? "Not in your binders"
     : k === "zy-unseen" ? "Not in binder photos: probably in a pre-made deck" : k === "zz-short" ? "Missing, or in an assembled deck" : BINDER(k);
   return Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
     ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "owned")).join("")}</div>`).join("");

@@ -68,7 +68,7 @@ def write_singles(con, table):
     new = []
     for t, n in sorted(table.items()):
         if t not in titles:
-            raise ValueError(f"no card titled {t!r}")
+            raise ValueError(f"no card called {t!r}")
         n = int(n)
         if not -9 <= n <= 9:
             raise ValueError(f"copies for {t} must be -9 to 9")
@@ -156,6 +156,13 @@ def cards_catalogue():
              "parts": cp[t]["parts"] if t in cp else [],
              "seen": cp[t]["seen"] if t in cp else 0}
             for t, c in sorted(nrdb.latest().items())]
+
+
+def owned_cards():
+    """Every card you own, with where its copies came from (pool.owned_cards), and the totals the header shows."""
+    with reading() as con:
+        rows = owned.owned_cards(con)
+    return {"titles": len(rows), "cards": sum(r["copies"] for r in rows), "owned": rows}
 
 
 def assembled_ids():

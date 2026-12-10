@@ -125,18 +125,20 @@ def recognise(con, batch=None):
       sets       [{code, name, cycle, cycle_name, date, count (boxes), box_ratio (the median of seen / one box), titles
                  (the pack's), titles_seen, settled_titles, unique_titles (seen, printed only in this pack),
                  copies_full (what count boxes hold), copies_seen (of those), missing_copies,
-                 missing: [{title, copies, holds, seen}]}], in release order
+                 missing: [{title, copies, holds, seen, faction}]}], in release order
       singles    [{title, copies, pack, pack_name, beyond_set}]: copies no recognised set explains. pack: their
                  printing's, None when it isn't known; beyond_set: more than a recognised set's boxes hold
       unsettled  [{batch, name, photo, pos, title, copies, counted_in, printed_in}]: pockets whose printing isn't
                  known, the pack they were counted in, and every pack the title is printed in (oldest first)"""
     packs = {p["code"]: p for p in nrdb.packs()}
     cycles = {c["code"]: c for c in nrdb.cycles()}
-    by_code = {c["code"]: c for c in nrdb.cards()}
-    box, title_packs = defaultdict(dict), defaultdict(set)  # pack -> title -> copies in one box; title -> its packs
+    data = nrdb.cards()  # one read of the card data for every decision below: a refresh can't come between them
+    by_code, index = {c["code"]: c for c in data}, nrdb.title_index(data)
+    box, title_packs, faction = defaultdict(dict), defaultdict(set), {}  # pack -> title -> copies in one box; title -> its packs
     for c in by_code.values():
         box[c["pack_code"]][c["title"]] = box[c["pack_code"]].get(c["title"], 0) + (c.get("quantity") or 0)
         title_packs[c["title"]].add(c["pack_code"])
+        faction[c["title"]] = c.get("faction_code") or ""
 
     def age(p):
         return packs.get(p, {}).get("date_release") or "9999", p
@@ -155,11 +157,10 @@ def recognise(con, batch=None):
             singles[t, None, False] += r["copies"]
             continue
         c = by_code.get(r["printing"])
-        pack = next(iter(ps)) if len(ps) == 1 else c["pack_code"] if c and c["title"] == t else None
-        if pack:
-            settled[pack][t] += r["copies"]
-        else:
+        if nrdb.set_unknown(t, r["printing"], index) or (len(ps) > 1 and not c):  # in several packs, printing not read
             unsettled.append(r)
+        else:
+            settled[next(iter(ps)) if len(ps) == 1 else c["pack_code"]][t] += r["copies"]
 
     count, ratio = {}, {}  # recognised sets: boxes, and the median they come from
     for p, seen in settled.items():
@@ -195,7 +196,8 @@ def recognise(con, batch=None):
             holds, got = q * n, seen.get(t, 0)
             held += min(got, holds)
             if got < holds:
-                missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got})
+                missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got,
+                                "faction": faction.get(t, "")})
         pk = packs.get(p, {})
         cy = cycles.get(pk.get("cycle_code"), {})
         sets.append({

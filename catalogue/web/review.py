@@ -32,7 +32,8 @@ def printings_of(title):
 def batch_photos(name):
     """A read batch's photos, each with its grid and its pockets (the reading, and any hand fix), the printings of
     every title they mention, the batch's title corrections (the Cards tab), which count on top, and its cards per
-    pocket. A pocket's cards: its own number of cards, or None when it holds the batch's number."""
+    pocket. A pocket's cards: its own number of cards, or None when it holds the batch's number; pick_set: a counted
+    card whose set the reading missed (nrdb.set_unknown), to pick on the Review screen."""
     with reading() as con:
         s = processed_batch(con, name)
         per = con.execute("SELECT pocket_cards FROM batches WHERE slug = ?", (s,)).fetchone()[0]
@@ -45,11 +46,12 @@ def batch_photos(name):
     for r in rows:
         reads = json.loads(r["reads"] or "[]")
         state = "fixed" if r["fixed"] else r["read_state"]
+        counted = bool(r["title"]) and (bool(r["fixed"]) or r["read_state"] == "voted")
         by.setdefault(r["photo"], []).append({
             "pos": r["pos"], "box": json.loads(r["box"]) if r["box"] else None, "state": state,
             "title": r["title"], "printing": r["printing"], "flag": r["flag"], "note": r["note"], "reads": reads,
             "read_state": r["read_state"], "read_title": r["read_title"], "read_printing": r["read_printing"],
-            "cards": r["cards"], "counted": bool(r["title"]) and (bool(r["fixed"]) or r["read_state"] == "voted")})
+            "cards": r["cards"], "counted": counted, "pick_set": counted and nrdb.set_unknown(r["title"], r["printing"])})
         titles |= {r["title"], r["read_title"]} | {x.get("title") or "" for x in reads}
     jpeg = paths.RUNS / s / "jpeg"
     out = []
@@ -246,7 +248,7 @@ def write_pocket(con, name, body):
     if "cards" in body:
         cards = body["cards"]
         if cards is not None and (type(cards) is not int or cards not in db.POCKET_CARDS):
-            raise ValueError("cards in this pocket: a whole number from 1 to 4, or null for the batch's number")
+            raise ValueError("copies in this pocket: a whole number from 1 to 4, or null for the batch's number")
         if name in BUSY:
             raise ValueError(f"{name!r} is being read; wait for it to finish")
     if body.get("revert"):
@@ -255,11 +257,11 @@ def write_pocket(con, name, body):
     elif {"title", "printing", "note"} & set(body) or "cards" not in body:
         title = " ".join(str(body.get("title") or "").split())
         if title and title not in nrdb.latest():
-            raise ValueError(f"no card titled {title!r}")
+            raise ValueError(f"no card called {title!r}")
         codes = [x["code"] for x in printings_of(title)] if title else []
         printing = str(body.get("printing") or "")
         if printing and printing not in codes:
-            raise ValueError(f"{printing!r} isn't a printing of {title or 'an empty pocket'}")
+            raise ValueError(f"{title} doesn't come in that set" if title else "An empty pocket has no set")
         if not printing and len(codes) == 1:
             printing = codes[0]
         note = " ".join(str(body.get("note") or "").split())

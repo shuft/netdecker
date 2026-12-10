@@ -96,6 +96,12 @@ def cards(req):
     return {"cards": collection.cards_catalogue()}
 
 
+@route("GET", "/api/owned")
+def owned_cards(req):
+    """Every card you own, read only: its copies and where they came from (pool.owned_cards)."""
+    return collection.owned_cards()
+
+
 @route("GET", "/api/assembled")
 def assembled(req):
     return {"assembled": collection.assembled_ids()}

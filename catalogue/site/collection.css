@@ -6,7 +6,7 @@ body { padding-bottom: 70px; }   /* room for the save bar */
 .views a { padding: 10px 14px 9px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-weight: 500; }
 .views a:hover { color: var(--ink); }
 .views a.on { color: var(--ink); border-bottom-color: var(--accent); }
-.views .dot { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; text-align: center; }
+.views .dot, .subtabs .dot { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; text-align: center; }
 main { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; color: var(--muted); }
 .toolbar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -97,6 +97,31 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 /* ---------- singles view ---------- */
 .pack .own { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 .step b.neg { color: var(--warn-ink); }
+/* ---------- sets in your photos: a row per set; a set with missing cards opens to list them ---------- */
+.fset + .fset { border-top: 1px solid var(--line); }
+.fsets .pack .boxes { margin-left: 6px; color: var(--muted); }
+.fsets .pack .ev.err { color: var(--warn-ink); }
+.fsets .state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.fsets button.pack { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fsets button.pack:hover { background: var(--bg); }
+.fsets .chev { width: 12px; color: var(--muted); text-align: center; transition: transform .15s; }
+.fsets button.pack[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.fsets .state .pill.done { margin-right: 18px; }   /* level with the pills that have an arrow */
+.missw { padding: 4px 16px 16px; }
+.miss { border-collapse: collapse; width: 100%; font-size: 13px; }
+.miss th { text-align: left; padding: 0; border-bottom: 1px solid var(--line); }
+.miss th button { all: unset; box-sizing: border-box; width: 100%; padding: 8px 12px; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: var(--muted); }
+.miss th button:hover { color: var(--ink); }
+.miss th button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.miss th[aria-sort="ascending"] button::after { content: " ▲"; font-size: 9px; }
+.miss th[aria-sort="descending"] button::after { content: " ▼"; font-size: 9px; }
+.miss th[aria-sort="ascending"] button, .miss th[aria-sort="descending"] button { color: var(--ink); }
+.miss td { padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.miss tbody tr:last-child td { border-bottom: 0; }
+.miss th[data-num], .miss th[data-num] button, .miss td[data-v]:last-child { text-align: right; width: 7em; font-variant-numeric: tabular-nums; }
+.miss td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.missw .nomatch { margin: 10px 12px 0; }
 /* ---------- set checks (My sets) ---------- */
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 dialog.sets { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--line); border-radius: 12px;
