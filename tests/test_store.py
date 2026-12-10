@@ -721,6 +721,15 @@ class PickSetTest(BatchCase):
         self.assertEqual(self.listed()["to_check"], 1)
 
 
+class ShownLogTest(unittest.TestCase):
+    """The processing log as a batch card shows it: the import's line in short, other lines as they are."""
+
+    def test_the_import_line_in_short(self):
+        self.assertEqual(batches.shown_log("imported 12 cards (9 titles) into the collection; decks rebuilt"), "Imported 9 cards")
+        self.assertEqual(batches.shown_log("imported 2 cards (1 titles) into the collection; decks rebuilt"), "Imported 1 card")
+        self.assertEqual(batches.shown_log("import failed: no pockets"), "import failed: no pockets")
+
+
 class OwnedCardsTest(unittest.TestCase):
     """The Cards page's All list (pool.owned_cards): every card you own, its copies, and where they came from."""
 

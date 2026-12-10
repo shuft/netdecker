@@ -1,7 +1,7 @@
 """Photo batches: the list, uploading a zip of photos, reading a batch (run-binder.sh as a background job, then its
 result imported), deleting one, its cards per pocket, and the title corrections made to what a batch's photos showed.
 """
-import json, os, shutil, subprocess, tempfile, threading, time, zipfile
+import json, os, re, shutil, subprocess, tempfile, threading, time, zipfile
 from pathlib import Path
 
 import db, nrdb, ocr, paths, validate
@@ -95,6 +95,16 @@ def batches():
     return out
 
 
+IMPORTED = re.compile(r"imported \d+ cards \((\d+) titles\) into the collection; decks rebuilt")  # process.log's last line
+
+
+def shown_log(line):
+    """A process.log line as the page shows it: the import's own line in short ("Imported 9 cards", the distinct
+    cards); any other line as it is. The file keeps the full line."""
+    m = IMPORTED.fullmatch(line)
+    return f"Imported {m[1]} card{'' if m[1] == '1' else 's'}" if m else line
+
+
 def batch_status(name):
     work = paths.work(name)
     reads = {r: len(list((work / r).glob("*.json"))) if (work / r).is_dir() else 0 for r in paths.READS}
@@ -104,7 +114,7 @@ def batch_status(name):
         r = con.execute("SELECT imported_at FROM batches WHERE slug = ?", (slug(name),)).fetchone()
     return {"name": name, "photos": photo_count(paths.PHOTOS / name), "reads": reads,
             "running": name in BUSY, "exit": job.poll() if job and name not in BUSY else None,
-            "processed": bool(r and r["imported_at"]), "log": log}
+            "processed": bool(r and r["imported_at"]), "log": [shown_log(x) for x in log]}
 
 
 def start_batch(name, side="", hints=None):

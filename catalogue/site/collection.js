@@ -78,7 +78,7 @@ function renderSet() {
   $("dmeta").textContent = `${nCards(SET.cards.length)}, ${nCopies(copies)} in the set · ${nCopies(seen)} found in your photos`;
   $("dtabs").innerHTML = TABS.map(([k, label]) => `<button data-tab="${k}" class="${k === ctab ? "on" : ""}">${label}<span class="n">${by[k].length}</span></button>`).join("");
   const list = by[ctab].sort((a, b) => a.title.localeCompare(b.title));
-  const empty = { check: "Nothing to check: every card was found in your photos or checked by you.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
+  const empty = { check: "Nothing to check: every card was found in your photos or manually checked.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
   $("dbody").innerHTML = list.length ? list.map(checkRow).join("") : `<p class="hint">${empty}</p>`;
   const unchecked = ctab === "check" && list.some((c) => cget(c.title)[0] === null);
   $("dall").hidden = !unchecked;
@@ -91,7 +91,7 @@ function renderSet() {
 function checkRow(c) {
   const [n, note] = cget(c.title), checked = n !== null, own = checked ? n : c.copies;
   const photos = c.seen >= c.copies ? "all found in photos" : `${c.seen} found in photos`;
-  const status = !checked ? (c.seen >= c.copies ? "" : "not checked") : n < c.copies ? `you have ${n}: ${c.copies - n} missing` : "checked by you";
+  const status = !checked ? (c.seen >= c.copies ? "" : "not checked") : n < c.copies ? `you have ${n}: ${c.copies - n} missing` : "manually checked";
   const fixed = !checked && c.seen >= c.copies;   // the photos showed every copy: nothing to check
   return `<div class="ccard${same(cdraft[c.title], csaved[c.title]) ? "" : " changed"}" data-t="${esc(c.title)}">
     <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(c.title)}</span>
@@ -802,7 +802,7 @@ function pocketLabel(k) {
     return `<span class="lbl"><b>${esc(k.title)}</b><span>${p ? `${esc(p.pack)} · #${p.number}` : "Set not known"}</span></span>`;
   }
   if (k.state === "review") return `<span class="lbl"><b>${esc(guess(k) || "Not recognised")}?</b><span>To check</span></span>`;
-  if (k.state === "fixed") return `<span class="lbl"><b>No card</b><span>Changed by you</span></span>`;
+  if (k.state === "fixed") return `<span class="lbl"><b>No card</b><span>Manually changed</span></span>`;
   return "";
 }
 function renderPhotos() {
@@ -934,7 +934,7 @@ function renderPanel() {
   const flag = k.flag && k.flag !== SETTLED;
   const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
     : pickSet(k) ? ["flag", "Counted, but its set wasn't read. Pick the set below."]
-    : k.state === "fixed" ? ["fixed", k.title ? "Changed by you. Counted as shown." : "Changed by you: no card here."]
+    : k.state === "fixed" ? ["fixed", k.title ? "Manually changed. Counted as shown." : "Manually changed: no card here."]
     : k.state === "empty" ? ["empty", "An empty sleeve. If there's a card here, type its name and press Save."]
     : flag ? ["flag", `${flagWords(k.flag, k)} It's counted as shown until you change it.`]
     : ["voted", k.flag === SETTLED ? `${flagWords(SETTLED)} It's counted.` : "The reads agree. This card is counted."];
@@ -1315,7 +1315,7 @@ function renderBatch() {
   const shown = mine.filter((t) => (!q || t.toLowerCase().includes(q)) && (!only || bdraft[t] || bsaved[t]));
   const pockets = mine.reduce((a, t) => a + ((BATCH.by[t] || { read: 0 }).read + (bdraft[t] || 0)), 0);
   const fixed = mine.filter((t) => bdraft[t]).length;
-  $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${nCards(mine.length)} · ${nCopies(pockets)}${fixed ? ` · ${fixed} changed by you` : ""}</span></h2>` +
+  $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${nCards(mine.length)} · ${nCopies(pockets)}${fixed ? ` · ${fixed} manually changed` : ""}</span></h2>` +
     (shown.length ? shown.map(batchRow).join("") : `<div class="pack"><span class="ev">${q || only ? "Nothing in this batch matches." : "No cards read."}</span></div>`);
   const other = q && CARDLIST && CARDLIST.length
     ? CARDLIST.filter((c) => !mine.includes(c.title) && c.title.toLowerCase().includes(q))

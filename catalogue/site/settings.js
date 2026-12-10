@@ -202,9 +202,9 @@ function nstatus(st) {   // what NetrunnerDB data is here, and the refresh's pro
   const day = (iso) => new Date(iso + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const when = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   $("n_have").textContent = !st.cards ? "Netdecker has no card data yet. Press Refresh now to download NetrunnerDB's cards and decklists."
-    : `Netdecker has ${st.cards.toLocaleString()} cards`
-      + (st.decklists ? ` and the decklists of ${st.decklists.toLocaleString()} days, from ${day(st.first_day)} to ${day(st.last_day)}.`
-        : " and no decklists yet.")
+    : `${st.cards.toLocaleString()} cards in NetrunnerDB's data`
+      + (st.decklists ? `, and the decklists of ${st.decklists.toLocaleString()} days, from ${day(st.first_day)} to ${day(st.last_day)}.`
+        : ", and no decklists yet.")
       + (st.updated ? ` NetrunnerDB last changed its cards on ${day(st.updated)}.` : "")
       + (st.fetched ? ` The last download was on ${when(st.fetched)}.` : "");
   $("n_refresh").disabled = st.running;

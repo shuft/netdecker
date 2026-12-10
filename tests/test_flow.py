@@ -63,6 +63,7 @@ class BatchFlowTest(unittest.TestCase):
         self.srv.ok("POST", B + "/process", {"side": "corp", "hints": {}})
         st = self.wait_for_reading()
         self.assertTrue(st["processed"], st["log"])
+        self.assertEqual(st["log"][-1], "Imported 4 cards")  # the page's line; the file keeps the full one
         self.assertEqual(st["reads"], {"low": 1, "medium": 1, "xhigh": 1})
         want = {"Hedge Fund": 1, "Ice Wall": 1, "Enigma": 1, "Wotan": 1}  # "Wotn" matched as Wotan, a corp card
         self.assertEqual(self.counts(), {t: 2 for t in want})  # the first import took the 2 per pocket set before it
