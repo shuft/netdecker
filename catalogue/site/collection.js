@@ -152,7 +152,7 @@ $("dsave").onclick = async () => {
     const j = await api("api/checks", { checks });
     const keep = { ...draft }, skeep = keepSingles();   // unsaved set and singles changes survive
     load(j.state); Object.assign(draft, keep); putSingles(skeep); render(); renderSingles(); dirty();
-    CARDLIST = null;
+    CARDLIST = null; loadSwitch();   // the cards' copies have changed
     const c = await api(`api/products/${encodeURIComponent(code)}/cards`);
     if (SET && SET.code === code) { setCards(c.cards); $("dmsg").className = "msg ok";
       $("dmsg").textContent = `Saved ${nCards(j.titles)}. ${nCopies(j.state.summary.cards)} owned.`; renderSet(); }
@@ -224,6 +224,7 @@ $("save").onclick = async () => {
     CARDLIST = null; loadCards();
     const decks = (j.log.match(/-> (\d+) distinct decks/) || [])[1];
     dirty(`Saved. ${nCopies(j.state.summary.cards)} owned${decks ? `; ${(+decks).toLocaleString()} decks in the browser` : ""}.`, "ok");
+    loadSwitch();   // a set saved here may be one the notice lists, and the cards' copies have changed
   } catch (err) {
     dirty("Save failed: " + err.message, "err");
     $("save").disabled = $("discard").disabled = !allChanges();
@@ -1010,11 +1011,22 @@ $("fsets").addEventListener("click", (e) => {
 /* ---------- the switch to photos first (api/switch): on Sets → Manually added, until hidden, the sets that were
    manually added before it, each with Add back (api/switch/restore, one set), and the cards that now have fewer
    copies, under a header that opens like a set's missing cards. Hide asks first, in the page (api/switch/dismiss).
-   After Add back, focus goes to the next set's Add back, else to Hide; after Hide, to the filter. ---------- */
+   After Add back, focus goes to the next set's Add back, else to Hide; after Hide, to the filter. The notice is read
+   again after Add back, and after a save here, so its sets and figures are the collection's now. ---------- */
 let SW = null, SWBUSY = false;   // the switch as api/switch gives it; an Add back or Hide on its way
 async function loadSwitch() {
   const j = await api("api/switch").catch(() => null);
-  if (j && view() === "sets" && setsSub() === "added" && !SWBUSY) { SW = j; renderSwitch(); }
+  if (j && view() === "sets" && setsSub() === "added" && !SWBUSY) { SW = j; redrawSwitch(); }
+}
+function redrawSwitch() {   // drawn again with new figures: the cards list stays open, and sorted, as it was
+  const el = $("switchnote"), b = el.querySelector("button.pack"), open = !!b && b.getAttribute("aria-expanded") === "true";
+  const th = [...el.querySelectorAll(".miss th")].find((h) => h.getAttribute("aria-sort") !== "none");
+  const sort = th && { i: th.cellIndex, dir: th.getAttribute("aria-sort") };
+  renderSwitch();
+  const nb = el.querySelector("button.pack");
+  if (nb && open) openSetList(nb, true);
+  const h = sort && el.querySelectorAll(".miss th")[sort.i];
+  if (h) { sortBy(h); if (h.getAttribute("aria-sort") !== sort.dir) sortBy(h); }
 }
 function renderSwitch() {
   const el = $("switchnote");
@@ -1053,14 +1065,13 @@ async function addBack(row) {   // one set back as manually added; the collectio
   const j = await api("api/switch/restore", { codes: [code] }).catch((err) => ({ error: err.message }));
   swLock(false);
   if (j.error) { swMsg(`Couldn't add back: ${j.error}`, "err"); row.querySelector("[data-restore]").focus(); return; }
-  SW = j.switch;
-  row.querySelector(".state").innerHTML = ADDED_BACK;
-  swMsg(`Added back ${s ? s.name : code}.`, "ok");
   const keep = Object.fromEntries(changes().map((k) => [k, draft[k]])), skeep = keepSingles();   // unsaved changes survive
   CARDLIST = null;
   load(j.state); Object.assign(draft, keep); putSingles(skeep); render(); renderSingles(); dirty();
-  const rows = [...$("switchnote").querySelectorAll(".fset[data-code]")], next = rows.slice(rows.indexOf(row) + 1)
-    .map((r) => r.querySelector("[data-restore]")).find(Boolean);
+  SW = j.switch; redrawSwitch();   // the answer's: the set added back, and the cards' copies now
+  swMsg(`Added back ${s ? s.name : code}.`, "ok");
+  const rows = [...$("switchnote").querySelectorAll(".fset[data-code]")], at = rows.findIndex((r) => r.dataset.code === code);
+  const next = rows.slice(at + 1).map((r) => r.querySelector("[data-restore]")).find(Boolean);
   (next || $("switchnote").querySelector("[data-hide]")).focus();
 }
 async function hideSwitch() {
