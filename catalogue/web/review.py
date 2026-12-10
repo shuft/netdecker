@@ -261,7 +261,7 @@ def write_pocket(con, name, body):
         codes = [x["code"] for x in printings_of(title)] if title else []
         printing = str(body.get("printing") or "")
         if printing and printing not in codes:
-            raise ValueError(f"{title} doesn't come in that set ({printing})" if title else "An empty pocket has no set")
+            raise ValueError(f"{title} doesn't come in that set" if title else "An empty pocket has no set")
         if not printing and len(codes) == 1:
             printing = codes[0]
         note = " ".join(str(body.get("note") or "").split())
