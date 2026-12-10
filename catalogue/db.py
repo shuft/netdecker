@@ -29,7 +29,9 @@ In the database (the state you own):
                pocket). review: set when the batch was read again and its photos now show more (or, for a negative
                fix, fewer) of that title, or when its cards per pocket or one of that title's pockets' cards changed
                (a positive fix), so the fix may count them twice; cleared when the fix is changed or kept
-  singles      copies added by hand (random buys) or taken off (lost, traded)
+  singles      copies manually added (random buys) or manually removed (lost, traded), per card and set (code: the
+               set they came in; '' when not known). Each row -99 to 99, not 0; a card's copies are the sum of its rows,
+               never below 0
   set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
   assembled    decks you've built from your cards (their cards are in use)
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults)
@@ -51,8 +53,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 5  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
-#                     5: pockets.cards
+SCHEMA_VERSION = 6  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
+#                     5: pockets.cards; 6: singles per card and set (singles.code)
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -86,10 +88,12 @@ CREATE TABLE IF NOT EXISTS corrections (
   note TEXT NOT NULL DEFAULT '',
   review TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS singles (
-  title TEXT PRIMARY KEY,
-  copies INTEGER NOT NULL CHECK (copies BETWEEN -9 AND 9 AND copies != 0),
+  title TEXT NOT NULL,
+  code TEXT NOT NULL DEFAULT '',
+  copies INTEGER NOT NULL CHECK (copies BETWEEN -99 AND 99 AND copies != 0),
   note TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL);
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (title, code));
 CREATE TABLE IF NOT EXISTS set_checks (
   code TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -215,10 +219,33 @@ def upgrade(con):
             except sqlite3.OperationalError as e:  # another connection got there first
                 if "duplicate column" not in str(e):
                     raise
+    singles_by_set(con)
     if not row or int(row["value"]) < SCHEMA_VERSION:
         con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (str(SCHEMA_VERSION),))
         con.commit()
+
+
+def singles_by_set(con):
+    """Schema 6: singles keyed by card and set. A table from before (one row per card, no code) is rebuilt with its
+    rows kept, each with set '' (not known). One transaction: a connection that got there first leaves nothing to do."""
+    if "code" in {r["name"] for r in con.execute("PRAGMA table_info(singles)")}:
+        return
+    con.commit()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if "code" not in {r["name"] for r in con.execute("PRAGMA table_info(singles)")}:
+            ddl = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS singles"):]
+            ddl = ddl[:ddl.index(";")].replace("IF NOT EXISTS singles", "singles_new")
+            con.execute(ddl)
+            con.execute("INSERT INTO singles_new (title, code, copies, note, updated_at) "
+                        "SELECT title, '', copies, note, updated_at FROM singles")
+            con.execute("DROP TABLE singles")
+            con.execute("ALTER TABLE singles_new RENAME TO singles")
+        con.commit()
+    except BaseException:
+        con.rollback()
+        raise
 
 
 def rows(con, sql, *args):

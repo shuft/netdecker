@@ -7,7 +7,8 @@ card_pool(con)   copies owned per title, with where each copy comes from
                  (was card_pool.py -> card-pool.csv):
                    sets and pre-built decks you own (box quantities x count)
                    binder singles: titles the photos show that no owned product contains (copies = the binders')
-                   singles added by hand, and copies taken off (lost, traded)
+                   copies manually added, and copies manually removed (lost, traded): each row of singles, per
+                   card and set
 owned_cards(con) card_pool per title with where its copies came from, by binder (the Cards page's All list)
 """
 from collections import defaultdict
@@ -98,13 +99,37 @@ def card_pool(con, coll=None):
     """title -> {copies, sources, parts, seen, confirmed, note, side, faction, type}.
 
     seen: the copies the binders show (collection). parts lists where the copies come from: ("set", code, n),
-    ("binder-single", "", n), ("added", "", n), ("removed", "", -n). A set's card checked by hand (set_checks) gives
-    the copies you said you have, never more than the set holds; confirmed counts those checked copies. sources is
-    the short form card-pool.csv had. Titles at 0 copies are dropped."""
+    ("binder-single", "", n), ("added", set, n), ("removed", set, -n): a singles row each, set '' when not known. A
+    set's card checked by hand (set_checks) gives the copies you said you have, never more than the set holds;
+    confirmed counts those checked copies. sources is the short form card-pool.csv had. Titles at 0 copies are
+    dropped."""
     coll = collection(con) if coll is None else coll
     lat = latest()
-    checks = set_checks(con)
+    copies, sources, parts, confirmed = from_sets_and_binders(con, coll)
+    for r in con.execute("SELECT title, code, copies FROM singles ORDER BY title, code"):
+        t, n = r["title"], r["copies"]
+        if t not in lat:
+            continue
+        copies[t] += n
+        sources[t].append("added" if n > 0 else "removed")
+        parts[t].append(("added" if n > 0 else "removed", r["code"], n))
 
+    out = {}
+    for t, n in copies.items():
+        if n <= 0:
+            continue  # every copy lost or traded
+        c = lat[t]
+        s = coll[t]["copies"] if t in coll else 0
+        out[t] = {"copies": n, "sources": " ".join(sorted(set(sources[t]))), "parts": parts[t],
+                  "seen": s, "confirmed": confirmed[t], "note": "more seen than owned" if s > n else "",
+                  "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
+    return out
+
+
+def from_sets_and_binders(con, coll=None):
+    """card_pool before the copies manually added or removed: (copies, sources, parts, confirmed), each per title."""
+    coll = collection(con) if coll is None else coll
+    checks = set_checks(con)
     copies, sources, parts, confirmed = defaultdict(int), defaultdict(list), defaultdict(list), defaultdict(int)
     for code, label, got in product_cards(con):
         for t, q in got.items():
@@ -121,24 +146,7 @@ def card_pool(con, coll=None):
             copies[t] = r["copies"]
             sources[t].append("single")
             parts[t].append(("binder-single", "", r["copies"]))
-    for r in con.execute("SELECT title, copies FROM singles"):
-        t, n = r["title"], r["copies"]
-        if t not in lat:
-            continue
-        copies[t] += n
-        sources[t].append("added" if n > 0 else "removed")
-        parts[t].append(("added" if n > 0 else "removed", "", n))
-
-    out = {}
-    for t, n in copies.items():
-        if n <= 0:
-            continue  # every copy lost or traded
-        c = lat[t]
-        s = coll[t]["copies"] if t in coll else 0
-        out[t] = {"copies": n, "sources": " ".join(sorted(set(sources[t]))), "parts": parts[t],
-                  "seen": s, "confirmed": confirmed[t], "note": "more seen than owned" if s > n else "",
-                  "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
-    return out
+    return copies, sources, parts, confirmed
 
 
 def owned_cards(con):
@@ -161,7 +169,7 @@ def owned_cards(con):
                 sets.append({"set": code, "name": set_names.get(code, code), "copies": n})
             elif kind == "removed":
                 removed += n
-            else:  # a single added by hand
+            else:  # manually added, in any set
                 added += n
         src = sorted(binders, key=lambda x: x["name"].lower()) + sets
         src += [{"added": added}] if added else []

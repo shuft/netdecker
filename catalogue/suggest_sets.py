@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Which sets the photos show: per batch against the sets you own (suggest), or for the whole collection from the
-photos alone (recognise).
+photos alone (recognise), their missing cards less the copies manually added in that set.
 
 Usage: suggest_sets.py <batch-slug> [--json] [--pretend-unowned code,code]
        suggest_sets.py --photos [<batch-slug>] [--json]
@@ -35,6 +35,10 @@ recognise(con, batch=None): the sets the photos show, from the photos alone (the
      screen.
   5. Each set: the copies its boxes hold, those seen, and the missing cards (holds - seen, per title, when > 0).
      Copies beyond what the boxes hold, and the cards of packs not recognised, are singles.
+  6. Copies manually added with a set (singles.code) then fill that set's missing cards, up to what its boxes hold:
+     reported apart from the copies seen (added). Only for every batch (they're in none), and only once a set is
+     recognised: which sets, and how many boxes, come from the photos alone. Manually added copies with no set, and
+     copies manually removed, fill nothing.
   Reads only: nothing in the database is changed.
 """
 import json, statistics, sys
@@ -124,8 +128,9 @@ def recognise(con, batch=None):
       pockets, copies, settled  counted pockets, the copies they hold, and the pockets whose printing is known
       sets       [{code, name, cycle, cycle_name, date, count (boxes), box_ratio (the median of seen / one box), titles
                  (the pack's), titles_seen, settled_titles, unique_titles (seen, printed only in this pack),
-                 copies_full (what count boxes hold), copies_seen (of those), missing_copies,
-                 missing: [{title, copies, holds, seen, faction}]}], in release order
+                 copies_full (what count boxes hold), copies_seen (of those, in the photos), copies_added (of those,
+                 manually added with this set: step 6), missing_copies, missing: [{title, copies, holds, seen, added,
+                 faction, sets (every set the card comes in, in release order)}]}], in release order
       singles    [{title, copies, pack, pack_name, beyond_set}]: copies no recognised set explains. pack: their
                  printing's, None when it isn't known; beyond_set: more than a recognised set's boxes hold
       unsettled  [{batch, name, photo, pos, title, copies, counted_in, printed_in}]: pockets whose printing isn't
@@ -142,6 +147,10 @@ def recognise(con, batch=None):
 
     def age(p):
         return packs.get(p, {}).get("date_release") or "9999", p
+
+    def release(p):  # the order sets are listed in
+        pk = packs.get(p, {})
+        return (cycles.get(pk.get("cycle_code"), {}).get("position") or 999, pk.get("position") or 999, p)
 
     pockets = db.rows(con, f"""
         SELECT p.batch, b.name, p.photo, p.pos, p.title, p.printing, COALESCE(p.cards, b.pocket_cards) AS copies
@@ -189,15 +198,21 @@ def recognise(con, batch=None):
             if extra - g:
                 singles[t, p, p in count] += extra - g
 
+    manual = defaultdict(int)  # (pack, title) -> copies manually added with that set: every batch's report only
+    for r in [] if batch else con.execute("SELECT code, title, copies FROM singles WHERE code != '' AND copies > 0"):
+        manual[r["code"], r["title"]] += r["copies"]
+
     sets = []
     for p, n in count.items():
-        seen, missing, held = total[p], [], 0
+        seen, missing, held, added = total[p], [], 0, 0
         for t, q in sorted(box[p].items()):
             holds, got = q * n, seen.get(t, 0)
             held += min(got, holds)
-            if got < holds:
-                missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got,
-                                "faction": faction.get(t, "")})
+            put = min(manual[p, t], max(0, holds - got))  # what's left to fill, at most
+            added += put
+            if got + put < holds:
+                missing.append({"title": t, "copies": holds - got - put, "holds": holds, "seen": got, "added": put,
+                                "faction": faction.get(t, ""), "sets": sorted(title_packs[t], key=release)})
         pk = packs.get(p, {})
         cy = cycles.get(pk.get("cycle_code"), {})
         sets.append({
@@ -205,9 +220,9 @@ def recognise(con, batch=None):
             "date": pk.get("date_release") or "", "count": n, "box_ratio": round(ratio[p], 2),
             "titles": len(box[p]), "titles_seen": sum(1 for k in seen.values() if k), "settled_titles": len(settled[p]),
             "unique_titles": sum(1 for t, k in seen.items() if k and title_packs[t] == {p}),
-            "copies_full": sum(box[p].values()) * n, "copies_seen": held,
+            "copies_full": sum(box[p].values()) * n, "copies_seen": held, "copies_added": added,
             "missing_copies": sum(m["copies"] for m in missing), "missing": missing,
-            "_order": (cy.get("position") or 999, pk.get("position") or 999, p)})
+            "_order": release(p)})
     sets.sort(key=lambda s: s.pop("_order"))
     return {
         "batch": batch, "pockets": len(pockets), "copies": sum(r["copies"] for r in pockets),
@@ -228,7 +243,8 @@ def print_recognised(r):
     for s in r["sets"]:
         print(f"  SET {s['name']} ({s['code']}, {s['cycle_name']}) x{s['count']}: {s['titles_seen']}/{s['titles']} "
               f"titles seen ({s['settled_titles']} settled, {s['unique_titles']} only in this pack); "
-              f"{s['copies_seen']}/{s['copies_full']} cards, {s['missing_copies']} missing")
+              f"{s['copies_seen']}/{s['copies_full']} cards, {s['copies_added']} manually added, "
+              f"{s['missing_copies']} missing")
         if s["missing"]:
             print("      missing: " + ", ".join(f"{m['title']} x{m['copies']}" for m in s["missing"]))
     for x in r["singles"]:

@@ -22,7 +22,7 @@
 <nav class="views" id="views" hidden>
   <a href="#sets" data-view="sets">Sets<span class="dot" id="setsdot" hidden></span></a>
   <a href="#cards" data-view="cards">Cards<span class="dot" id="cardsdot" hidden></span></a>
-  <a href="#add" data-view="add">Add cards</a>
+  <a href="#binders" data-view="add">Binders</a>
 </nav>
 </div>
 
@@ -36,7 +36,7 @@
 
 <main id="main" hidden>
   <div id="view-add" hidden>
-    <nav class="subtabs" id="addtabs"><a href="#add" data-sub="new">New import</a><a href="#add/history" data-sub="history">Import history<span class="n" id="hcount"></span></a></nav>
+    <nav class="subtabs" id="addtabs"><a href="#binders" data-sub="new">New import</a><a href="#binders/history" data-sub="history">Import history<span class="n" id="hcount"></span></a></nav>
     <div id="add-new">
     <div class="drop" id="drop">
       <div id="pick">
@@ -60,7 +60,7 @@
     </div>
   </div>
   <div id="view-batch" hidden>
-    <p class="aside crumb"><a class="back" href="#add/history">← Import history</a></p>
+    <p class="aside crumb"><a class="back" href="#binders/history">← Import history</a></p>
     <div class="rhead"><h2 id="rtitle"></h2><span class="n" id="rmeta"></span></div>
     <nav class="subtabs" id="rtabs"><a data-rtab="photos">Photos</a><a data-rtab="cards">Cards</a></nav>
     <div id="rphotos">
@@ -116,7 +116,7 @@
       press − on it, then press + on the right card. To add a card that isn't listed, search for it below. The numbers
       are how many copies of each card are in this batch.</p>
     <div class="toolbar">
-      <input type="search" id="bq" placeholder="Find a card in this batch, or one the photos missed">
+      <input type="search" id="bq" placeholder="Filter cards, or find one to add">
       <label><input type="checkbox" id="bfixed"> Manually changed only</label>
     </div>
     <section id="bcards"></section>
@@ -124,11 +124,11 @@
     </div>
   </div>
   <div id="view-sets">
-    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a><a href="#sets/missing" data-sub="missing">Missing</a></nav>
+    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a></nav>
     <div id="sets-found">
       <section class="fsets" id="fsets"></section>
       <div popover id="tip_found" class="tipbox">The sets are worked out from the cards in your photos, and a set's missing
-        cards are the ones your photos don't show.</div>
+        cards are the ones your photos don't show. Manually added copies fill gaps.</div>
     </div>
     <div id="sets-added" hidden>
     <div class="toolbar">
@@ -137,23 +137,25 @@
     </div>
     <div id="sets"></div>
     </div>
-    <div id="sets-missing" hidden>
-      <div class="toolbar"><input type="search" id="mq" placeholder="Filter cards"></div>
-      <section class="fsets" id="missingcards"></section>
-    </div>
   </div>
   <div id="view-cards" hidden>
-    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
+    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/missing" data-sub="missing">Missing</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
     <div id="cards-all">
       <div class="toolbar"><input type="search" id="aq" placeholder="Filter cards"></div>
       <section class="fsets" id="allcards"></section>
     </div>
+    <div id="cards-missing" hidden>
+      <div class="toolbar"><input type="search" id="mq" placeholder="Filter cards"><button type="button" class="btn" id="maddall" disabled>Add all shown</button></div>
+      <div class="mconfirm" id="mconfirm" hidden><p id="mask"></p>
+        <div class="row"><button type="button" class="btn" data-askcancel>Cancel</button><span class="grow"></span><button type="button" class="btn primary" data-askgo>Add</button></div></div>
+      <div class="msgline lead" id="mmsg"></div>
+      <section class="fsets" id="missingcards"></section>
+    </div>
     <div id="cards-added" hidden>
-      <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
-        traded for one at a time. Cards found in your binder photos are counted already and listed here, so press + only
-        for copies the photos didn't show. Press − below zero for cards you've lost or given away.</p>
-      <section id="mysingles"></section>
-      <div class="toolbar"><input type="search" id="sq" placeholder="Find a card to add, by name"></div>
+      <div class="toolbar"><input type="search" id="sq" placeholder="Filter cards, or find one to add"></div>
+      <section class="fsets" id="mysingles"></section>
+      <div popover id="tip_added" class="tipbox">Copies you add here count on top of your photos. Below zero: manually
+        removed.</div>
       <section id="sresults" hidden></section>
     </div>
   </div>
