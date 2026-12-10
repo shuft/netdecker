@@ -491,14 +491,13 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
 }
 
 const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
-// a batch's pockets the reading couldn't settle: not counted until checked; pockets and cards, as the Review header
+// a batch's cards not counted yet (pockets still to check): the cards in a pill, with a (?)
 function uncheckedLine(b) {
-  if (!b.unchecked) return "";
+  if (!b.unchecked_cards) return "";
   const key = `unchk${B.indexOf(b)}`;
-  return `<div class="meta">${b.unchecked_cards !== b.unchecked ? `${nOf(b.unchecked, "pocket")} (${nOf(b.unchecked_cards, "card")})`
-    : nOf(b.unchecked_cards, "card")} not counted yet<button type="button" class="tip" popovertarget="tip_b_${key}"
-    aria-label="About cards not counted yet">?</button></div>
-    ${tipBox("b", key, "Cards the reading couldn't settle aren't in your collection until you check them on the Review screen.")}`;
+  return `<div class="meta"><span class="pill warn">${nOf(b.unchecked_cards, "card")}</span> not counted yet<button type="button"
+    class="tip" popovertarget="tip_b_${key}" aria-label="About cards not counted yet">?</button></div>
+    ${tipBox("b", key, "Check these cards on Review to count them.")}`;
 }
 function batchCard(b, running) {
   const pill = b.cards_only ? '<span class="pill done">Cards kept</span>' : b.running ? '<span class="pill run">Processing</span>' : b.failed ? '<span class="pill err">Failed</span>'

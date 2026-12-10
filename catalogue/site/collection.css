@@ -92,10 +92,6 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 .bcard .confirm { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; margin-top: auto; }
 .bcard .dock { margin-top: auto; }   /* Delete and Review sit at the card's foot, level across a row of cards */
 .bcard .confirm p { margin: 0 0 8px; }
-.pill { font-size: 12px; padding: 2px 9px; border-radius: 10px; background: var(--line); color: var(--muted); white-space: nowrap; }
-.pill.done { background: var(--ok-bg); color: var(--ok-ink); }
-.pill.run { background: var(--own); color: var(--accent); }
-.pill.err { background: var(--warn-bg); color: var(--warn-ink); }
 .prog { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .prog i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
 /* ---------- singles view ---------- */
