@@ -1,4 +1,4 @@
-/* My collection: sets, singles, Add cards (upload, import history, a batch's photos and cards). Shared styles:
+/* My collection: sets, singles, Binders (upload, import history, a batch's photos and cards). Shared styles:
    common.css. */
 body { padding-bottom: 70px; }   /* room for the save bar */
 .top { position: sticky; top: 0; z-index: 5; }

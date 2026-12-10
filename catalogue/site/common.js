@@ -28,7 +28,7 @@ function showUnchecked(t) {
   const one = t.unchecked_batches === 1 && t.unchecked_names[0];
   el.innerHTML = `<span class="pill warn">${nCopies(n)}</span> not counted yet, in ${one
     ? `<a href="collection.html#batch/${encodeURIComponent(one)}">${esc(one)}</a>`
-    : `<a href="collection.html#add/history">${t.unchecked_batches.toLocaleString()} batches</a>`}`;
+    : `<a href="collection.html#binders/history">${t.unchecked_batches.toLocaleString()} batches</a>`}`;
 }
 
 /* Styles worked out while drawing (a bar's width, where a pocket is) go in the markup as data-style="…": the pages'

@@ -221,11 +221,12 @@ $("save").onclick = async () => {
 
 /* ---------- views ---------- */
 /* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added),
-   Cards (#cards: All; #cards/missing: Missing; #cards/added: Manually added), Add cards (#add, #add/history) and a
+   Cards (#cards: All; #cards/missing: Missing; #cards/added: Manually added), Binders (#binders, #binders/history) and a
    batch's Review screen (#batch/…). Anything else is Sets, Automatically discovered. Older addresses still land:
-   #found, #singles, #sets/missing (OLD_HASH). */
-const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added", "#sets/missing": "#cards/missing" };
-const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
+   #found, #singles, #sets/missing, #add, #add/history (OLD_HASH). */
+const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added", "#sets/missing": "#cards/missing", "#add": "#binders",
+  "#add/history": "#binders/history" };
+const view = () => (location.hash === "#binders" || location.hash === "#binders/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
   : location.hash === "#cards" || location.hash.startsWith("#cards/") || location.hash === "#singles" ? "cards" : "sets");
 const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
 const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : location.hash === "#cards/missing" ? "missing" : "all");
@@ -239,7 +240,7 @@ function showView() {
   document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === csub));
   $("view-batch").hidden = $("bbar").hidden = v !== "batch";
   document.querySelector("main").classList.toggle("wide", v === "batch");
-  const sub = location.hash === "#add/history" ? "history" : "new";   // Add cards' tabs
+  const sub = location.hash === "#binders/history" ? "history" : "new";   // Binders' tabs
   $("add-new").hidden = sub !== "new"; $("add-history").hidden = sub !== "history";
   document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
   if (v === "cards" && csub === "added") loadCards();
@@ -318,10 +319,10 @@ $("updlg").addEventListener("close", () => {
     }
   }
 });
-// drag and drop anywhere on the Add cards view; never let the browser open the file instead
+// drag and drop anywhere on the Binders view; never let the browser open the file instead
 for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
 $("view-add").addEventListener("dragover", () => {   // a zip dragged over Import history: show the drop zone
-  if (location.hash === "#add/history") location.hash = "#add";
+  if (location.hash === "#binders/history") location.hash = "#binders";
   $("drop").classList.add("over");
 });
 $("view-add").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("view-add").contains(e.relatedTarget)) $("drop").classList.remove("over"); });
