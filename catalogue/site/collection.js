@@ -243,6 +243,7 @@ const view = () => (location.hash === "#binders" || location.hash === "#binders/
 const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
 const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : location.hash === "#cards/missing" ? "missing" : "all");
 function showView() {
+  AFTER = null;   // a focus target from an add is for the list it was made in, drawn straight after
   if (OLD_HASH[location.hash]) { history.replaceState(history.state, "", OLD_HASH[location.hash]); shownHash = location.hash; }
   const v = view(), ssub = setsSub(), csub = cardsSub();
   $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-cards").hidden = v !== "cards";
@@ -795,6 +796,7 @@ for (const id of ["allcards", "missingcards"])
    (Missing: the filter). ---------- */
 let adding = null, ASK = null, AFTER = null;   // the open form {box, i}; the open confirmation {el, cards, code, from}; after an add: {box, keys, code, open}
 let FMSG = null;                               // a discovered set's result line: {code, text, cls}
+let SENDING = false, INFLIGHT = false;         // an add on its way: every Add waits until a list is drawn after its answer
 const ADD_BUTTON = `<button type="button" class="btn" data-add>Add</button>`;
 const rowsOf = (box) => (box.id === "fsets" ? FOUND : MISSING);
 const codeOf = (box, i) => (box.id === "fsets" ? FOUND[i].code : null);   // where its result line goes: the set's, or Missing's (null)
@@ -828,7 +830,15 @@ function closeAdd(refocus) {   // the open form back to its Add button
 }
 // an add from Missing changes the manually added rows: with unsaved changes to them, it waits for Save or Discard
 const ADD_WAITS = "Save or discard your changes to manually added cards first.";
+function lockAdds(on) {   // every Add, Add all and Add all shown, while an add is on its way
+  SENDING = on;
+  for (const b of document.querySelectorAll("#fsets [data-add], #fsets [data-addall], #missingcards [data-add]")) b.disabled = on;
+  $("maddall").disabled = on || !shownMissing().length;
+}
+// a list drawn again, or not drawn after all: adds go again, unless the answer hasn't come (then the new buttons wait too)
+function doneAdding() { AFTER = null; if (SENDING) lockAdds(INFLIGHT); }
 function openAdd(box, i) {   // one form open at a time
+  if (SENDING) return;
   closeAdd(); closeAsk(); say(codeOf(box, i), "");
   if (schanges().length) return say(codeOf(box, i), ADD_WAITS, "err");
   adding = { box, i };
@@ -837,7 +847,7 @@ function openAdd(box, i) {   // one form open at a time
   c.querySelector("[data-n]").select();
 }
 function askAdd(el, cards, code, from) {   // the confirmation (el: its .mconfirm) before adding cards; from: the button that asked
-  if (!cards.length) return;
+  if (SENDING || !cards.length) return;
   closeAdd(); closeAsk(); say(code, "");
   if (schanges().length) return say(code, ADD_WAITS, "err");
   ASK = { el, cards, code, from };
@@ -852,10 +862,12 @@ function closeAsk(refocus) {
   ASK = null;
 }
 async function addMissing(cards, buttons, box, code, keys) {   // saved straight away; the list is read again, so a row shrinks or goes
+  if (SENDING) return;
   if (schanges().length) return say(code, ADD_WAITS, "err");
-  buttons.forEach((b) => { b.disabled = true; });
+  buttons.forEach((b) => { b.disabled = true; }); lockAdds(true); INFLIGHT = true;
   const j = await api("api/missing/add", { cards }).catch((err) => ({ error: err.message }));
-  if (j.error) { buttons.forEach((b) => { b.disabled = false; }); say(code, `Couldn't add: ${j.error}`, "err"); return; }
+  INFLIGHT = false;
+  if (j.error) { buttons.forEach((b) => { b.disabled = false; }); lockAdds(false); say(code, `Couldn't add: ${j.error}`, "err"); return; }
   const one = cards.length === 1 ? cards[0] : null;
   say(code, one ? `Manually added ${nCopies(j.copies)} of ${one.title} (${packName(one.set)}).` : `Manually added ${nCopies(j.copies)}.`, "ok");
   AFTER = { box: box.id, keys, code, open: [...$("fsets").querySelectorAll('button.pack[aria-expanded="true"]')].map((b) => b.closest(".fset").dataset.code) };
@@ -863,9 +875,10 @@ async function addMissing(cards, buttons, box, code, keys) {   // saved straight
   CARDLIST = null; adding = null; closeAsk();
   load(j.state); Object.assign(draft, keep); putSingles(skeep); render(); renderSingles(); dirty();
 }
-function focusAfter(box) {   // after an add, once its list is drawn again
-  if (!AFTER || AFTER.box !== box.id) return;
-  const { keys, code } = AFTER; AFTER = null;
+function focusAfter(box) {   // once a list is drawn again: after an add made in it, focus near where it was
+  const after = AFTER; doneAdding();
+  if (!after || after.box !== box.id) return;
+  const { keys, code } = after;
   const rows = [...box.querySelectorAll("tbody tr")].filter((r) => !r.hidden);
   const r = keys.map((k) => rows.find((x) => x.dataset.key === k)).find(Boolean);
   if (r) return r.querySelector("[data-add]").focus();
@@ -896,7 +909,9 @@ for (const id of ["cards-missing", "fsets"]) {
   });
   $(id).addEventListener("keydown", (e) => {   // in a form: Enter adds, Esc cancels; in a confirmation, Esc cancels
     if (e.target.closest(".addf")) {
-      if (e.key === "Enter") { e.preventDefault(); e.target.closest(".addf").querySelector("[data-go]").click(); }
+      if (e.key === "Enter" && e.target.matches("input[data-n], select[data-set]")) {   // not on the buttons: they do their own
+        e.preventDefault(); e.target.closest(".addf").querySelector("[data-go]").click();
+      }
       if (e.key === "Escape") closeAdd(true);
     } else if (e.target.closest(".mconfirm") && e.key === "Escape") closeAsk(true);
   });
@@ -908,9 +923,9 @@ async function loadMissing() {
   const el = $("missingcards"), line = (text, cls = "") => `<h2>Missing cards</h2><div class="fset"><div class="pack"><span class="ev ${cls}">${text}</span></div></div>`;
   if (!el.innerHTML) el.innerHTML = line("Loading…");
   const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
-  if (view() !== "cards" || cardsSub() !== "missing") return;
+  if (view() !== "cards" || cardsSub() !== "missing") return doneAdding();
   MISSING = []; if (adding && adding.box === el) adding = null; closeAsk();
-  if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); return missingShown(); }
+  if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); doneAdding(); return missingShown(); }
   MISSING = r.sets.flatMap((s, i) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name, order: i })));   // release order, then card A–Z
   if (!MISSING.length) { el.innerHTML = line(r.sets.length ? "Nothing missing." : "No sets discovered in your photos yet."); missingShown(); return focusAfter(el); }
   const cards = new Set(MISSING.map((m) => m.title)).size, copies = MISSING.reduce((n, m) => n + m.copies, 0);
@@ -939,9 +954,9 @@ async function loadFound() {
   const el = $("fsets");
   if (!el.innerHTML) el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev">Loading…</span></div></div>`;
   const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
-  if (view() !== "sets" || setsSub() !== "found") return;
+  if (view() !== "sets" || setsSub() !== "found") return doneAdding();
   FOUND = []; if (adding && adding.box === el) adding = null; closeAsk();
-  if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return; }
+  if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return doneAdding(); }
   FOUND = r.sets.flatMap((s) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name })));
   const tip = `<button type="button" class="tip" popovertarget="tip_found" aria-label="About sets in your photos">?</button>`;
   const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";
