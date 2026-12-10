@@ -166,9 +166,10 @@ function render() {
 
 function dirty(msg, cls) {
   const n = allChanges(), ns = schanges().length, np = changes().length;
-  $("bar").hidden = view() === "batch" || ((view() === "add" || view() === "found") && !n);
-  $("dirtydot").hidden = !np; $("dirtydot").textContent = np;
-  $("sdirtydot").hidden = !ns; $("sdirtydot").textContent = ns;
+  const editing = view() === "cards" || (view() === "sets" && setsSub() === "added");   // the views with + and −
+  $("bar").hidden = view() === "batch" || (!editing && !n);
+  for (const id of ["dirtydot", "setsdot"]) { $(id).hidden = !np; $(id).textContent = np; }   // on the sub-tab and its tab
+  for (const id of ["sdirtydot", "cardsdot"]) { $(id).hidden = !ns; $(id).textContent = ns; }
   $("save").disabled = $("discard").disabled = !n;
   $("msg").className = "msg" + (cls ? " " + cls : "");
   $("msg").textContent = msg || (n ? `${n} unsaved change${n > 1 ? "s" : ""}` : "All changes saved.");
@@ -209,19 +210,27 @@ $("save").onclick = async () => {
 };
 
 /* ---------- views ---------- */
-const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash === "#singles" ? "singles"
-  : location.hash === "#found" ? "found" : location.hash.startsWith("#batch/") ? "batch" : "sets");
+/* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added),
+   Cards (#cards/added: Manually added), Add cards (#add, #add/history) and a batch's Review screen (#batch/…).
+   Anything else is Sets, Automatically discovered. Older addresses still land: #found, #singles (OLD_HASH). */
+const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added" };
+const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
+  : location.hash === "#cards" || location.hash.startsWith("#cards/") || location.hash === "#singles" ? "cards" : "sets");
+const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
 function showView() {
-  const v = view();
-  $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-singles").hidden = v !== "singles";
-  $("view-found").hidden = v !== "found";
+  if (OLD_HASH[location.hash]) { history.replaceState(history.state, "", OLD_HASH[location.hash]); shownHash = location.hash; }
+  const v = view(), ssub = setsSub();
+  $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-cards").hidden = v !== "cards";
+  $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added";
+  document.querySelectorAll("#settabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === ssub));
+  document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === "added"));
   $("view-batch").hidden = $("bbar").hidden = v !== "batch";
   document.querySelector("main").classList.toggle("wide", v === "batch");
   const sub = location.hash === "#add/history" ? "history" : "new";   // Add cards' tabs
   $("add-new").hidden = sub !== "new"; $("add-history").hidden = sub !== "history";
   document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
-  if (v === "singles") loadCards();
-  if (v === "found") loadFound();
+  if (v === "cards") loadCards();
+  if (v === "sets" && ssub === "found") loadFound();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
   if (S) dirty();
@@ -643,7 +652,7 @@ function renderSingles() {
     (hits.length ? hits.slice(0, 30).map((c) => singleRow(c.title)).join("") : `<div class="pack"><span class="ev">No card matches “${esc(q)}”.</span></div>`);
 }
 $("sq").oninput = renderSingles;
-$("view-singles").addEventListener("click", (e) => {
+$("cards-added").addEventListener("click", (e) => {
   const b = e.target.closest(".step button"); if (!b) return;
   const t = b.closest(".pack").dataset.t;
   sdraft[t] = Math.max(-9, Math.min(9, (sdraft[t] || 0) + +b.dataset.d));
@@ -655,7 +664,7 @@ async function loadFound() {
   const el = $("fsets");
   if (!el.innerHTML) el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev">Loading…</span></div></div>`;
   const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
-  if (view() !== "found") return;
+  if (view() !== "sets" || setsSub() !== "found") return;
   if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return; }
   const tip = `<button type="button" class="tip" popovertarget="tip_found" aria-label="About sets in your photos">?</button>`;
   const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";

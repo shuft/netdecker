@@ -6,7 +6,7 @@ body { padding-bottom: 70px; }   /* room for the save bar */
 .views a { padding: 10px 14px 9px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-weight: 500; }
 .views a:hover { color: var(--ink); }
 .views a.on { color: var(--ink); border-bottom-color: var(--accent); }
-.views .dot { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; text-align: center; }
+.views .dot, .subtabs .dot { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; text-align: center; }
 main { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
 .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; color: var(--muted); }
 .toolbar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
