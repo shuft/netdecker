@@ -166,7 +166,7 @@ function render() {
 
 function dirty(msg, cls) {
   const n = allChanges(), ns = schanges().length, np = changes().length;
-  const editing = view() === "cards" || (view() === "sets" && setsSub() === "added");   // the views with + and −
+  const editing = (view() === "cards" && cardsSub() === "added") || (view() === "sets" && setsSub() === "added");   // the views with + and −
   $("bar").hidden = view() === "batch" || (!editing && !n);
   for (const id of ["dirtydot", "setsdot"]) { $(id).hidden = !np; $(id).textContent = np; }   // on the sub-tab and its tab
   for (const id of ["sdirtydot", "cardsdot"]) { $(id).hidden = !ns; $(id).textContent = ns; }
@@ -211,25 +211,28 @@ $("save").onclick = async () => {
 
 /* ---------- views ---------- */
 /* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added),
-   Cards (#cards/added: Manually added), Add cards (#add, #add/history) and a batch's Review screen (#batch/…).
+   Cards (#cards: All; #cards/added: Manually added), Add cards (#add, #add/history) and a batch's Review screen (#batch/…).
    Anything else is Sets, Automatically discovered. Older addresses still land: #found, #singles (OLD_HASH). */
 const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added" };
 const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
   : location.hash === "#cards" || location.hash.startsWith("#cards/") || location.hash === "#singles" ? "cards" : "sets");
 const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
+const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : "all");
 function showView() {
   if (OLD_HASH[location.hash]) { history.replaceState(history.state, "", OLD_HASH[location.hash]); shownHash = location.hash; }
-  const v = view(), ssub = setsSub();
+  const v = view(), ssub = setsSub(), csub = cardsSub();
   $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-cards").hidden = v !== "cards";
   $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added";
   document.querySelectorAll("#settabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === ssub));
-  document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === "added"));
+  $("cards-all").hidden = csub !== "all"; $("cards-added").hidden = csub !== "added";
+  document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === csub));
   $("view-batch").hidden = $("bbar").hidden = v !== "batch";
   document.querySelector("main").classList.toggle("wide", v === "batch");
   const sub = location.hash === "#add/history" ? "history" : "new";   // Add cards' tabs
   $("add-new").hidden = sub !== "new"; $("add-history").hidden = sub !== "history";
   document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
-  if (v === "cards") loadCards();
+  if (v === "cards" && csub === "added") loadCards();
+  if (v === "cards" && csub === "all") loadAll();
   if (v === "sets" && ssub === "found") loadFound();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
@@ -658,6 +661,37 @@ $("cards-added").addEventListener("click", (e) => {
   sdraft[t] = Math.max(-9, Math.min(9, (sdraft[t] || 0) + +b.dataset.d));
   renderSingles(); dirty();
 });
+
+/* ---------- all cards: every card you own and where its copies came from (api/owned), read only ---------- */
+async function loadAll() {
+  const el = $("allcards");
+  if (!el.innerHTML) el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev">Loading…</span></div></div>`;
+  const r = await api("api/owned").catch((err) => ({ error: err.message }));
+  if (view() !== "cards" || cardsSub() !== "all") return;
+  if (r.error) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load your cards: ${esc(r.error)}</span></div></div>`; return; }
+  if (!r.owned.length) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev">No cards yet.</span></div></div>`; return; }
+  el.innerHTML = `<h2><span>${nCards(r.cards)}, ${nOf(r.titles, "title")}</span><span class="n" id="amatch"></span></h2>
+    <div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Copies", false, true)}${sortHead("From")}</tr></thead>
+    <tbody>${r.owned.map((c) => `<tr><td><span class="dotf" data-f="${esc(c.faction)}"></span>${esc(c.title)}</td>
+      <td class="num" data-v="${c.copies}">${c.copies}</td><td>${esc(fromText(c.from))}</td></tr>`).join("")}</tbody></table>
+    <p class="nomatch" id="anone" hidden></p></div>`;
+  filterAll();
+}
+function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added ×1": the copies only when there's more than one source
+  const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
+  return from.map((f) => f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? "+" : "−"}${Math.abs(f.hand)} by hand)` : ""}`
+    : f.added ? `manually added${x(f.added)}` : `−${-f.removed} by hand`).join(" · ");
+}
+function filterAll() {   // the filter box: titles containing what's typed
+  const q = $("aq").value.trim().toLowerCase(), rows = [...$("allcards").querySelectorAll("tbody tr")];
+  let n = 0;
+  for (const r of rows) { const hit = !q || r.cells[0].textContent.toLowerCase().includes(q); r.hidden = !hit; n += hit; }
+  if (!$("amatch")) return;
+  $("amatch").textContent = q && n ? `${n.toLocaleString()} match${n === 1 ? "" : "es"}` : "";
+  $("anone").hidden = !q || !!n; $("anone").textContent = `No card matches “${$("aq").value.trim()}”.`;
+}
+$("aq").oninput = filterAll;
+$("allcards").addEventListener("click", (e) => { const sb = e.target.closest("button[data-sort]"); if (sb) sortBy(sb.parentElement); });
 
 /* ---------- sets in your photos: the sets worked out from the counted cards (api/sets/recognised), read only ---------- */
 async function loadFound() {

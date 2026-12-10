@@ -158,6 +158,13 @@ def cards_catalogue():
             for t, c in sorted(nrdb.latest().items())]
 
 
+def owned_cards():
+    """Every card you own, with where its copies came from (pool.owned_cards), and the totals the header shows."""
+    with reading() as con:
+        rows = owned.owned_cards(con)
+    return {"titles": len(rows), "cards": sum(r["copies"] for r in rows), "owned": rows}
+
+
 def assembled_ids():
     with reading() as con:
         return [r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]

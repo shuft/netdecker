@@ -21,7 +21,7 @@
 </header>
 <nav class="views" id="views" hidden>
   <a href="#sets" data-view="sets">Sets<span class="dot" id="setsdot" hidden></span></a>
-  <a href="#cards/added" data-view="cards">Cards<span class="dot" id="cardsdot" hidden></span></a>
+  <a href="#cards" data-view="cards">Cards<span class="dot" id="cardsdot" hidden></span></a>
   <a href="#add" data-view="add">Add cards</a>
 </nav>
 </div>
@@ -139,8 +139,12 @@
     </div>
   </div>
   <div id="view-cards" hidden>
-    <nav class="subtabs" id="cardtabs"><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
-    <div id="cards-added">
+    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
+    <div id="cards-all">
+      <div class="toolbar"><input type="search" id="aq" placeholder="Filter cards"></div>
+      <section class="fsets" id="allcards"></section>
+    </div>
+    <div id="cards-added" hidden>
       <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
         traded for one at a time. Cards found in your binder photos are counted already and listed here, so press + only
         for copies the photos didn't show. Press − below zero for cards you've lost or given away.</p>

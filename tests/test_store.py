@@ -721,6 +721,47 @@ class PickSetTest(BatchCase):
         self.assertEqual(self.listed()["to_check"], 1)
 
 
+class OwnedCardsTest(unittest.TestCase):
+    """The Cards page's All list (pool.owned_cards): every card you own, its copies, and where they came from."""
+
+    def setUp(self):
+        self.con = fresh_db()
+        for slug, name, photo in (("oc-one", "Binder One", {"r1c1": "Wotan", "r1c2": "Wotan", "r1c3": "Hedge Fund"}),
+                                  ("oc-two", "Binder Two", {"r1c1": "Wotan", "r1c2": "Enigma"})):
+            write_reading(slug, {"P1": photo})
+            try:
+                with self.con:
+                    db.import_batch(self.con, slug, name)
+            finally:
+                shutil.rmtree(paths.RUNS / slug)
+        with self.con:
+            self.con.execute("INSERT INTO corrections (batch, title, change) VALUES ('oc-two', 'Enigma', 1)")
+            collection.write_products(self.con, {"packs": {"sg": 1}, "prebuilts": {}})  # Sure Gamble, Hedge Fund
+            collection.write_singles(self.con, {"Sure Gamble": 2, "Wotan": -1})
+        self.rows = {r["title"]: r for r in pool.owned_cards(self.con)}
+
+    def test_where_the_copies_came_from(self):
+        self.assertEqual({t: (r["copies"], r["from"]) for t, r in self.rows.items()}, {
+            "Wotan": (2, [{"batch": "oc-one", "name": "Binder One", "copies": 2, "hand": 0},   # seen in two binders,
+                          {"batch": "oc-two", "name": "Binder Two", "copies": 1, "hand": 0},   # one taken off by hand
+                          {"removed": -1}]),
+            "Enigma": (2, [{"batch": "oc-two", "name": "Binder Two", "copies": 2, "hand": 1}]),   # a correction
+            "Hedge Fund": (3, [{"added": 3}]),   # in a set added by hand: the set counts, not the pocket
+            "Sure Gamble": (5, [{"added": 3 + 2}])})   # the set's, and two singles added by hand
+
+    def test_the_sources_add_up_and_the_totals_match_the_card_pool(self):
+        cp = pool.card_pool(self.con)
+        self.assertEqual({t: r["copies"] for t, r in self.rows.items()}, {t: r["copies"] for t, r in cp.items()})
+        for t, r in self.rows.items():
+            self.assertEqual(sum(x.get("copies", x.get("added", x.get("removed", 0))) for x in r["from"]), r["copies"], t)
+        self.assertEqual(self.rows["Enigma"]["faction"], pool.collection(self.con)["Enigma"]["faction"])
+
+    def test_the_answer_has_the_headers_totals(self):
+        j, s = collection.owned_cards(), collection.state()["summary"]
+        self.assertEqual((j["titles"], j["cards"]), (s["titles"], s["cards"]))
+        self.assertEqual(len(j["owned"]), j["titles"])
+
+
 class OwnedTest(unittest.TestCase):
     """What you own: a set's cards, binder singles (titles no owned set has), singles added or taken off."""
 

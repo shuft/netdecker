@@ -8,6 +8,7 @@ card_pool(con)   copies owned per title, with where each copy comes from
                    sets and pre-built decks you own (box quantities x count)
                    binder singles: titles the photos show that no owned product contains (copies = the binders')
                    singles added by hand, and copies taken off (lost, traded)
+owned_cards(con) card_pool per title with where its copies came from, by binder (the Cards page's All list)
 """
 from collections import defaultdict
 
@@ -16,10 +17,12 @@ from nrdb import cards, latest, prebuilts
 
 
 def collection(con):
-    """title -> {copies, pockets, binders ("binder-1:2 binder-3:1", copies per batch), check, side, faction, type}.
-    copies: what each batch's pockets hold (db.batch_copies), plus its corrections (copies: not multiplied), never
-    below 0 for a batch; pockets: the pockets the photos show, with no corrections. Titles at 0 copies dropped."""
-    copies, pockets = defaultdict(lambda: defaultdict(int)), defaultdict(int)
+    """title -> {copies, pockets, binders ("binder-1:2 binder-3:1", copies per batch), by_batch, hand, check, side,
+    faction, type}. copies: what each batch's pockets hold (db.batch_copies), plus its corrections (copies: not
+    multiplied), never below 0 for a batch; by_batch: those per batch ({slug: copies}, none at 0); hand: each batch's
+    corrections ({slug: change}, none at 0); pockets: the pockets the photos show, with no corrections. Titles at 0
+    copies dropped."""
+    copies, pockets, hand = defaultdict(lambda: defaultdict(int)), defaultdict(int), defaultdict(lambda: defaultdict(int))
     checks = {}
     for r in batch_copies(con):
         copies[r["title"]][r["batch"]] += r["copies"]
@@ -31,6 +34,7 @@ def collection(con):
         if r["title"] not in lat:
             raise ValueError(f"correction for unknown title {r['title']!r}")
         copies[r["title"]][r["batch"]] += r["change"]
+        hand[r["title"]][r["batch"]] += r["change"]
         checks.pop(r["title"], None)  # a person has looked at it
     out = {}
     for t, by in copies.items():
@@ -43,6 +47,7 @@ def collection(con):
         c = lat[t]
         out[t] = {"copies": n, "pockets": pockets[t],
                   "binders": " ".join(f"{b}:{k}" for b, k in sorted(by.items()) if k),
+                  "by_batch": {b: k for b, k in sorted(by.items()) if k}, "hand": {b: k for b, k in hand[t].items() if k},
                   "check": checks.get(t, ""), "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
     return out
 
@@ -133,4 +138,31 @@ def card_pool(con, coll=None):
         out[t] = {"copies": n, "sources": " ".join(sorted(set(sources[t]))), "parts": parts[t],
                   "seen": s, "confirmed": confirmed[t], "note": "more seen than owned" if s > n else "",
                   "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
+    return out
+
+
+def owned_cards(con):
+    """card_pool's titles with where their copies came from: [{title, copies, side, faction, type, from}], by title.
+    from: [{batch, name, copies, hand}] for copies the binders show (a batch's, its corrections included; hand: those
+    corrections), then {added: n} for copies from sets and singles added by hand, then {removed: -n} for copies taken
+    off (lost, traded). The from copies add up to copies."""
+    coll = collection(con)
+    names = {r["slug"]: r["name"] for r in con.execute("SELECT slug, name FROM batches")}
+    out = []
+    for t, r in sorted(card_pool(con, coll).items()):
+        binders, added, removed = [], 0, 0
+        for kind, _, n in r["parts"]:
+            if kind == "binder-single":
+                c = coll[t]
+                binders = [{"batch": b, "name": names.get(b, b), "copies": k, "hand": c["hand"].get(b, 0)}
+                           for b, k in c["by_batch"].items()]
+            elif kind == "removed":
+                removed += n
+            else:  # a set's copies, or a single added by hand
+                added += n
+        src = sorted(binders, key=lambda x: x["name"].lower())
+        src += [{"added": added}] if added else []
+        src += [{"removed": removed}] if removed else []
+        out.append({"title": t, "copies": r["copies"], "side": r["side"], "faction": r["faction"], "type": r["type"],
+                    "from": src})
     return out
