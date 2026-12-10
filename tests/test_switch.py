@@ -208,8 +208,11 @@ class RestoreTest(unittest.TestCase):
     def test_a_set_back_with_its_set_checks(self):
         with self.con:
             back = switch.restore(self.con, ["core"])
-        self.assertEqual(back, [{"code": "core", "kind": "pack", "count": 1, "name": "Core Set",
-                                 "evidence": "11 unique seen"}])
+        self.assertEqual(back, [{"code": "core", "kind": "pack", "count": 1, "name": "Core Set", "evidence": ""}])
+        self.assertEqual(db.rows(self.con, "SELECT code, count, name, evidence FROM products"),
+                         [{"code": "core", "count": 1, "name": "Core Set", "evidence": ""}])  # its old note cleared
+        self.assertEqual(self.con.execute("SELECT evidence FROM products_before WHERE code = 'core'").fetchone()[0],
+                         "11 unique seen")  # kept there, for the record
         self.assertEqual(db.rows(self.con, "SELECT code, title, owned, note FROM set_checks"),
                          [{"code": "core", "title": "Hedge Fund", "owned": 2, "note": "one lost"}])
         self.assertEqual(copies(self.con)["Hedge Fund"], 1 + 2)  # the photos, and the set as checked

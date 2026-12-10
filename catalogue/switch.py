@@ -10,8 +10,8 @@ move(con, path)     the switch itself, run by db.photos_first inside its transac
                     was, then every set and set check moved; the cards whose copies drop (before: the old count,
                     classic; after: the new one, pool.card_pool) kept as meta.switch, and logged as one switch change
 view(con)           the switch as GET /api/switch gives it: {at, sets, drops, dismissed}; at None when there was none
-restore(con, codes) the sets named back as manually added, with their set checks; logged. Their rows in
-                    products_before stay, for the record
+restore(con, codes) the sets named back as manually added, with their set checks and no evidence note; logged.
+                    Their rows in products_before stay, for the record
 dismiss(con)        the notice about the switch hidden (settings.switch_dismissed)
 preview(path)       what the switch would do to a database, without writing anything: read immutable, copied into
                     memory, and switched there
@@ -163,7 +163,7 @@ def view(con):
 
 def restore(con, codes):
     """Put the sets named (codes: [code]) back as manually added, as the switch moved them, with their set checks; one
-    change logged. Refused (ValueError), changing nothing: a code the switch didn't move, one already manually added,
+    change logged. The old evidence note (why the set counted as owned) is cleared: it's manually added now. Refused (ValueError), changing nothing: a code the switch didn't move, one already manually added,
     one the card data doesn't have, or one named twice. Their rows in products_before stay. Returns the sets put
     back."""
     if not (isinstance(codes, list) and codes and all(isinstance(c, str) for c in codes)):
@@ -184,8 +184,8 @@ def restore(con, codes):
     for code in codes:
         s = sets[code]
         con.execute("INSERT INTO products (code, kind, count, name, evidence) VALUES (?, ?, ?, ?, ?)",
-                    (s["code"], s["kind"], s["count"], s["name"], s["evidence"]))
-        back.append({k: s[k] for k in ("code", "kind", "count", "name", "evidence")})
+                    (s["code"], s["kind"], s["count"], s["name"], ""))
+        back.append({**{k: s[k] for k in ("code", "kind", "count", "name")}, "evidence": ""})
         for c in s["checks"]:
             prev = con.execute("SELECT * FROM set_checks WHERE code = ? AND title = ?", (code, c["title"])).fetchone()
             if prev:
