@@ -132,11 +132,13 @@ def recognise(con, batch=None):
                  known, the pack they were counted in, and every pack the title is printed in (oldest first)"""
     packs = {p["code"]: p for p in nrdb.packs()}
     cycles = {c["code"]: c for c in nrdb.cycles()}
-    by_code = {c["code"]: c for c in nrdb.cards()}
-    box, title_packs = defaultdict(dict), defaultdict(set)  # pack -> title -> copies in one box; title -> its packs
+    data = nrdb.cards()  # one read of the card data for every decision below: a refresh can't come between them
+    by_code, index = {c["code"]: c for c in data}, nrdb.title_index(data)
+    box, title_packs, faction = defaultdict(dict), defaultdict(set), {}  # pack -> title -> copies in one box; title -> its packs
     for c in by_code.values():
         box[c["pack_code"]][c["title"]] = box[c["pack_code"]].get(c["title"], 0) + (c.get("quantity") or 0)
         title_packs[c["title"]].add(c["pack_code"])
+        faction[c["title"]] = c.get("faction_code") or ""
 
     def age(p):
         return packs.get(p, {}).get("date_release") or "9999", p
@@ -154,10 +156,11 @@ def recognise(con, batch=None):
         if not ps:  # not in the card data (it changed since the reading): a single
             singles[t, None, False] += r["copies"]
             continue
-        if nrdb.set_unknown(t, r["printing"]):  # in several packs, its printing not read
+        c = by_code.get(r["printing"])
+        if nrdb.set_unknown(t, r["printing"], index) or (len(ps) > 1 and not c):  # in several packs, printing not read
             unsettled.append(r)
         else:
-            settled[next(iter(ps)) if len(ps) == 1 else by_code[r["printing"]]["pack_code"]][t] += r["copies"]
+            settled[next(iter(ps)) if len(ps) == 1 else c["pack_code"]][t] += r["copies"]
 
     count, ratio = {}, {}  # recognised sets: boxes, and the median they come from
     for p, seen in settled.items():
@@ -194,7 +197,7 @@ def recognise(con, batch=None):
             held += min(got, holds)
             if got < holds:
                 missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got,
-                                "faction": nrdb.latest()[t]["faction_code"]})
+                                "faction": faction.get(t, "")})
         pk = packs.get(p, {})
         cy = cycles.get(pk.get("cycle_code"), {})
         sets.append({

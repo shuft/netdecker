@@ -8,6 +8,7 @@ let CARDLIST = null;          // every card title, for the singles search
 
 
 function load(state) {
+  const again = !!S;   // a save, a delete or a new reading changed the collection: the list showing reads it again
   S = state;
   for (const p of [...S.packs, ...S.prebuilts]) saved[p.code] = p.owned;
   draft = { ...saved };
@@ -15,6 +16,12 @@ function load(state) {
   sdraft = { ...ssaved };
   $("count").textContent = `${nCards(S.summary.titles)} · ${nCopies(S.summary.cards)}`;
   render(); renderSingles(); dirty();
+  if (again) refreshLists();
+}
+function refreshLists() {   // the read-only list showing, if any
+  if (view() === "sets" && setsSub() === "found") loadFound();
+  if (view() === "sets" && setsSub() === "missing") loadMissing();
+  if (view() === "cards" && cardsSub() === "all") loadAll();
 }
 
 function changes() { return Object.keys(draft).filter((k) => draft[k] !== saved[k]); }
@@ -164,10 +171,13 @@ function render() {
   }).join("") || `<p class="nomatch">Nothing matches.</p>`;
 }
 
+let barTimer = null;
 function dirty(msg, cls) {
   const n = allChanges(), ns = schanges().length, np = changes().length;
   const editing = (view() === "cards" && cardsSub() === "added") || (view() === "sets" && setsSub() === "added");   // the views with + and −
-  $("bar").hidden = view() === "batch" || (!editing && !n);
+  clearTimeout(barTimer);   // on a view without + and −, the bar stays while it says something, then goes after a few seconds
+  $("bar").hidden = view() === "batch" || (!editing && !n && !msg);
+  if (!editing && !n && msg && view() !== "batch") barTimer = setTimeout(() => dirty(), 4000);
   for (const id of ["dirtydot", "setsdot"]) { $(id).hidden = !np; $(id).textContent = np; }   // on the sub-tab and its tab
   for (const id of ["sdirtydot", "cardsdot"]) { $(id).hidden = !ns; $(id).textContent = ns; }
   $("save").disabled = $("discard").disabled = !n;
@@ -679,10 +689,12 @@ async function loadAll() {
     <p class="nomatch" hidden></p></div>`;
   filterTable($("aq"), el);
 }
-function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added ×1": the copies only when there's more than one source;
-  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; copies taken off: "−1 manually removed"
+function fromText(from) {   // "Binder 1 ×2 · Core Set ×3 · manually added ×1": the copies only when there's more than one source;
+  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a set you own: its name; copies taken off:
+  // "−1 manually removed"
   const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
-  return from.map((f) => f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
+  return from.map((f) => f.set !== undefined ? `${f.name}${x(f.copies)}`
+    : f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
     : f.added ? `manually added${x(f.added)}` : `−${-f.removed} manually removed`).join(" · ");
 }
 /* A filter box over a section's table: rows whose first cols cells contain what's typed; the matches in the heading

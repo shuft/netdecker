@@ -13,7 +13,7 @@ owned_cards(con) card_pool per title with where its copies came from, by binder 
 from collections import defaultdict
 
 from db import batch_copies
-from nrdb import cards, latest, prebuilts
+from nrdb import cards, latest, packs, prebuilts
 
 
 def collection(con):
@@ -144,23 +144,26 @@ def card_pool(con, coll=None):
 def owned_cards(con):
     """card_pool's titles with where their copies came from: [{title, copies, side, faction, type, from}], by title.
     from: [{batch, name, copies, hand}] for copies the binders show (a batch's, its corrections included; hand: those
-    corrections), then {added: n} for copies from sets and singles added by hand, then {removed: -n} for copies taken
-    off (lost, traded). The from copies add up to copies."""
+    corrections), then [{set, name, copies}] for copies from sets you own (manually added), then {added: n} for singles
+    manually added, then {removed: -n} for copies taken off (lost, traded). The from copies add up to copies."""
     coll = collection(con)
     names = {r["slug"]: r["name"] for r in con.execute("SELECT slug, name FROM batches")}
+    set_names = {p["code"]: p["name"] for p in [*packs(), *prebuilts()]}
     out = []
     for t, r in sorted(card_pool(con, coll).items()):
-        binders, added, removed = [], 0, 0
-        for kind, _, n in r["parts"]:
+        binders, sets, added, removed = [], [], 0, 0
+        for kind, code, n in r["parts"]:
             if kind == "binder-single":
                 c = coll[t]
                 binders = [{"batch": b, "name": names.get(b, b), "copies": k, "hand": c["hand"].get(b, 0)}
                            for b, k in c["by_batch"].items()]
+            elif kind == "set":
+                sets.append({"set": code, "name": set_names.get(code, code), "copies": n})
             elif kind == "removed":
                 removed += n
-            else:  # a set's copies, or a single added by hand
+            else:  # a single added by hand
                 added += n
-        src = sorted(binders, key=lambda x: x["name"].lower())
+        src = sorted(binders, key=lambda x: x["name"].lower()) + sets
         src += [{"added": added}] if added else []
         src += [{"removed": removed}] if removed else []
         out.append({"title": t, "copies": r["copies"], "side": r["side"], "faction": r["faction"], "type": r["type"],

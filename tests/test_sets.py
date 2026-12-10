@@ -49,6 +49,17 @@ class RecogniseTest(unittest.TestCase):
         self.assertEqual(self.singles(r), {("Enigma", "su21", False): 1, ("Wotan", "st", False): 1,
                                            ("Sure Gamble", "sg", False): 1, ("Hedge Fund", "sg", False): 1})
 
+    def test_a_printing_the_card_data_no_longer_has_is_not_known_and_nothing_breaks(self):
+        self.batch("b1", [("Ice Wall", "core", None), ("Hedge Fund", "core", None)])
+        full = nrdb.cards()
+        older = [c for c in full if c["code"] != self.code["core", "Ice Wall"]]   # the read recognise makes
+        reads = iter([older])
+        with mock.patch.object(nrdb, "cards", side_effect=lambda: next(reads, full)):   # then a refresh adds it back
+            r = suggest_sets.recognise(self.con)
+        self.assertEqual([u["title"] for u in r["unsettled"]], ["Ice Wall"])
+        self.assertFalse(nrdb.set_unknown("Ice Wall", self.code["core", "Ice Wall"]))   # by the latest data: known
+        self.assertTrue(nrdb.set_unknown("Ice Wall", self.code["core", "Ice Wall"], nrdb.title_index(older)))
+
     def test_one_box_its_missing_cards_and_copies_beyond_it(self):
         self.batch("b1", [("Diesel", "core", None), ("Snare!", "core", None), ("Ice Wall", "core", None),
                           ("Hedge Fund", "core", None), ("Wyrm", None, None)], per=3)  # Wyrm: 3, a box holds 2

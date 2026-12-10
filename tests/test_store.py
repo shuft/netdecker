@@ -755,14 +755,15 @@ class OwnedCardsTest(unittest.TestCase):
                           {"batch": "oc-two", "name": "Binder Two", "copies": 1, "hand": 0},   # one taken off by hand
                           {"removed": -1}]),
             "Enigma": (2, [{"batch": "oc-two", "name": "Binder Two", "copies": 2, "hand": 1}]),   # a correction
-            "Hedge Fund": (3, [{"added": 3}]),   # in a set added by hand: the set counts, not the pocket
-            "Sure Gamble": (5, [{"added": 3 + 2}])})   # the set's, and two singles added by hand
+            "Hedge Fund": (3, [{"set": "sg", "name": "System Gateway", "copies": 3}]),   # in a set you own: the set
+            "Sure Gamble": (5, [{"set": "sg", "name": "System Gateway", "copies": 3}, {"added": 2}])})   # counts; and two singles
 
     def test_the_sources_add_up_and_the_totals_match_the_card_pool(self):
         cp = pool.card_pool(self.con)
         self.assertEqual({t: r["copies"] for t, r in self.rows.items()}, {t: r["copies"] for t, r in cp.items()})
         for t, r in self.rows.items():
-            self.assertEqual(sum(x.get("copies", x.get("added", x.get("removed", 0))) for x in r["from"]), r["copies"], t)
+            self.assertEqual(sum(x["copies"] if "copies" in x else x.get("added", x.get("removed", 0)) for x in r["from"]),
+                             r["copies"], t)
         self.assertEqual(self.rows["Enigma"]["faction"], pool.collection(self.con)["Enigma"]["faction"])
 
     def test_the_answer_has_the_headers_totals(self):

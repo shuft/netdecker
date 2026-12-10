@@ -2,7 +2,8 @@
 
 cards() packs() cycles() prebuilts()  each file's "data" list
 latest()                               title -> its latest printing (the one whose side, faction and type count)
-set_unknown(title, printing)           a counted card whose set the reading missed (to pick on the Review screen)
+title_index(data)                      title -> (its packs, its card codes), for one read of cards()
+set_unknown(title, printing, index)    a counted card whose set the reading missed (to pick on the Review screen)
 image_url(code)                        where a card's image is (NetrunnerDB's own address, or NRDB_IMAGES)
 decklist_files()                       the saved decklists, a file per day
 symbol(cycle_code)                     a cycle's set symbol, an SVG file (symbols.py), or None
@@ -63,24 +64,29 @@ def latest():
         return _cache["latest"][1]
 
 
-def _title_packs():
-    """title -> (its packs, its card codes)."""
-    data = cards()
+def title_index(data=None):
+    """title -> (its packs, its card codes), from data (one read of cards(); default: cards() now). The index of the
+    latest read is kept; a caller holding an older read gets that read's own, so the two never disagree."""
+    data = cards() if data is None else data
     with _lock:
-        if _cache.get("title_packs", (None,))[0] is not data:
-            idx = {}
-            for c in data:
-                ps, codes = idx.setdefault(c["title"], (set(), set()))
-                ps.add(c["pack_code"]); codes.add(c["code"])
+        if _cache.get("title_packs", (None,))[0] is data:
+            return _cache["title_packs"][1]
+    idx = {}
+    for c in data:
+        ps, codes = idx.setdefault(c["title"], (set(), set()))
+        ps.add(c["pack_code"]); codes.add(c["code"])
+    if data is cards():
+        with _lock:
             _cache["title_packs"] = (data, idx)
-        return _cache["title_packs"][1]
+    return idx
 
 
-def set_unknown(title, printing):
+def set_unknown(title, printing, index=None):
     """A card whose set isn't known: its title is in more than one pack, and its printing isn't one of the title's
     cards (the reading missed the collector number). A title in one pack, or not in the card data, is never one.
-    suggest_sets.recognise lists such pockets as unsettled; the Review screen lists them to check."""
-    packs_codes = _title_packs().get(title)
+    index: title_index of the card data the caller decides with (default: the latest). suggest_sets.recognise lists
+    such pockets as unsettled; the Review screen lists them to check."""
+    packs_codes = (title_index() if index is None else index).get(title)
     return bool(packs_codes) and len(packs_codes[0]) > 1 and printing not in packs_codes[1]
 
 
