@@ -42,10 +42,19 @@ def batch_rows(con):
 
 
 def unchecked_total(listed):
-    """Across the batches listed (batches()): the unchecked pockets, the cards they'd hold, and the batches with any."""
+    """Across the batches listed (batches(), or batch_rows' rows): the unchecked pockets, the cards they'd hold, and
+    the batches with any, and their names."""
+    names = sorted(b["name"] for b in listed if b["unchecked"])
     return {"unchecked": sum(b["unchecked"] for b in listed),
             "unchecked_cards": sum(b["unchecked_cards"] for b in listed),
-            "unchecked_batches": sum(1 for b in listed if b["unchecked"])}
+            "unchecked_batches": len(names), "unchecked_names": names}
+
+
+def unchecked_now():
+    """unchecked_total from the database alone, for a page that needs no more of the batches list (the Decks page):
+    only a read batch has pockets, so it's the list's total without counting photos or building the hints form."""
+    with reading() as con:
+        return unchecked_total(list(batch_rows(con).values()))
 
 
 def batches():

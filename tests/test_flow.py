@@ -70,7 +70,10 @@ class BatchFlowTest(unittest.TestCase):
         listed = {b["name"]: b for b in j["batches"]}
         self.assertEqual((listed[NAME]["pocket_cards"], listed[NAME]["cards"]), (2, 8))
         self.assertEqual((listed[NAME]["unchecked"], listed[NAME]["unchecked_cards"]), (0, 0))  # every pocket settled
-        self.assertEqual((j["unchecked"], j["unchecked_cards"], j["unchecked_batches"]), (0, 0, 0))
+        self.assertEqual((j["unchecked"], j["unchecked_cards"], j["unchecked_batches"], j["unchecked_names"]),
+                         (0, 0, 0, []))
+        self.assertEqual(self.srv.ok("GET", "/api/unchecked"), {k: j[k] for k in (
+            "unchecked", "unchecked_cards", "unchecked_batches", "unchecked_names")})
         j = self.srv.ok("POST", B + "/pocket-cards", {"cards": 1})  # back to one: the counts as read
         self.assertEqual((j["was"], j["rebuilt"], j["corrections_to_review"]), (2, True, []))
         self.assertEqual(self.counts(), want)

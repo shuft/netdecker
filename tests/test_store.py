@@ -656,16 +656,19 @@ class UncheckedTest(BatchCase):
         listed = batches.batches()
         self.assertEqual(self.counts(next(b for b in listed if b["name"] == self.other)), (1, 3, 1, 3))
         self.assertEqual(self.counts(next(b for b in listed if b["name"] == self.unread))[:2], (0, 0))
-        self.assertEqual(batches.unchecked_total(listed),
-                         {"unchecked": 3, "unchecked_cards": 2 + 3, "unchecked_batches": 2})
+        both = [self.other, self.name]
+        self.assertEqual(batches.unchecked_total(listed), {"unchecked": 3, "unchecked_cards": 2 + 3,
+                                                           "unchecked_batches": 2, "unchecked_names": both})
         batches.set_pocket_cards(self.name, 3)
-        self.assertEqual(batches.unchecked_total(batches.batches()),
-                         {"unchecked": 3, "unchecked_cards": 6 + 3, "unchecked_batches": 2})
+        total = {"unchecked": 3, "unchecked_cards": 6 + 3, "unchecked_batches": 2, "unchecked_names": both}
+        self.assertEqual(batches.unchecked_total(batches.batches()), total)
+        self.assertEqual(batches.unchecked_now(), total)  # the Decks page's: the same, from the database alone
         with writing() as con:
             for pos in ("r1c1", "r1c2"):
                 review.write_pocket(con, self.name, {"photo": "P1", "pos": pos, "title": "Ice Wall"})
-        self.assertEqual(batches.unchecked_total(batches.batches()),
-                         {"unchecked": 1, "unchecked_cards": 3, "unchecked_batches": 1})
+        total = {"unchecked": 1, "unchecked_cards": 3, "unchecked_batches": 1, "unchecked_names": [self.other]}
+        self.assertEqual(batches.unchecked_total(batches.batches()), total)
+        self.assertEqual(batches.unchecked_now(), total)
 
 
 class OwnedTest(unittest.TestCase):

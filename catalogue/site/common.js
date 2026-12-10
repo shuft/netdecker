@@ -1,6 +1,6 @@
 /* Shared by Netdecker's pages, loaded in <head> so the theme is set before the page paints (dark unless light was
    chosen); each page's own script follows with defer. $ and esc for building the page; api() for the server; the
-   (?) help's popovers. */
+   header's cards not counted yet; the (?) help's popovers. */
 document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark";
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +14,19 @@ async function api(path, body) {
   const j = await r.json().catch(() => null);
   if (!r.ok || !j) throw new Error((j && j.error) || `The server answered ${r.status}${r.statusText ? " " + r.statusText : ""}.`);
   return j;
+}
+
+/* The header's cards not counted yet across your batches (pockets still to check on Review), from /api/batches or
+   /api/unchecked: the cards in a warning pill, and the one batch's Review screen or Import history; nothing at 0. */
+function showUnchecked(t) {
+  const el = $("unchk"), n = (t && t.unchecked_cards) || 0;
+  if (!el) return;
+  el.hidden = !n;
+  if (!n) { el.innerHTML = ""; return; }
+  const one = t.unchecked_batches === 1 && t.unchecked_names[0];
+  el.innerHTML = `<span class="pill warn">${n.toLocaleString()} card${n === 1 ? "" : "s"}</span> not counted yet, in ${one
+    ? `<a href="collection.html#batch/${encodeURIComponent(one)}">${esc(one)}</a>`
+    : `<a href="collection.html#add/history">${t.unchecked_batches.toLocaleString()} batches</a>`}`;
 }
 
 /* Styles worked out while drawing (a bar's width, where a pocket is) go in the markup as data-style="…": the pages'

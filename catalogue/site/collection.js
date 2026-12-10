@@ -533,7 +533,7 @@ function batchCard(b, running) {
 
 async function loadBatches() {
   const j = await api("api/batches");
-  HF = j.form; setList();
+  HF = j.form; setList(); showUnchecked(j);
   const failed = new Set(B.filter((b) => b.failed).map((b) => b.name));
   B = j.batches.map((b) => ({ ...b, failed: failed.has(b.name) && !b.running }))
     .sort((a, b) => b.added.localeCompare(a.added) || a.name.localeCompare(b.name));

@@ -19,6 +19,8 @@ header nav a { color: var(--muted); text-decoration: none; margin-right: 12px; }
 header nav a:hover { color: var(--ink); }
 header nav a.on { color: var(--ink); font-weight: 600; }
 header .count { color: var(--muted); }
+header .unchk { color: var(--muted); }   /* cards not counted yet: common.js showUnchecked */
+header .unchk a { color: var(--accent); }
 header .setlink { margin-left: auto; color: var(--muted); text-decoration: none; }
 header .setlink:hover { color: var(--ink); }
 .theme { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 4px 10px; font: inherit; cursor: pointer; }

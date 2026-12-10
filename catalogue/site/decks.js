@@ -419,6 +419,7 @@ $("list").addEventListener("click", (e) => {   // All decks and Assembled
 });
 $("shade").addEventListener("click", closeDeck);
 recompute(); renderAssembled(); syncAssembled();
+api("api/unchecked").then(showUnchecked).catch(() => {});   // cards not counted yet: nothing shown if it fails
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDeck(); });
 
 setMode(mode);

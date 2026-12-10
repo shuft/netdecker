@@ -228,6 +228,11 @@ def batch_list(req):
             "form": ai.hint_form()}
 
 
+@route("GET", "/api/unchecked")
+def unchecked(req):
+    return batches.unchecked_now()
+
+
 @route("POST", "/api/batches/upload")
 def upload(req):
     """A zip as the raw body; the batch's name in the query string."""
