@@ -108,6 +108,13 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 .fsets .chev { width: 12px; color: var(--muted); text-align: center; transition: transform .15s; }
 .fsets button.pack[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .fsets .state .pill.done { margin-right: 18px; }   /* level with the pills that have an arrow */
+/* set not clear: a pill on the summary line; its table of cards opens under the line, each card a link to its pocket */
+.fsets h2 .unclear { display: flex; align-items: center; font-size: 13px; font-weight: 400; }
+.fsets #funclear { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.fsets #funclear[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.fclear { border-bottom: 1px solid var(--line); }
+.miss td a { color: var(--accent); text-decoration: none; }
+.miss td a:hover { text-decoration: underline; }
 .missw { padding: 4px 16px 16px; }
 .miss { border-collapse: collapse; width: 100%; font-size: 13px; }
 .miss th { text-align: left; padding: 0; border-bottom: 1px solid var(--line); }
