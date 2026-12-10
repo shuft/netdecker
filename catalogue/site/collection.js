@@ -661,7 +661,18 @@ async function loadFound() {
   const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";
   el.innerHTML = `<h2><span>${r.sets.length ? `${nOf(r.sets.length, "set")} in your photos` : "Sets in your photos"}${tip}</span></h2>` +
     (empty ? `<div class="fset"><div class="pack"><span class="ev">${empty}</span></div></div>` : r.sets.map(foundRow).join(""));
+  const other = $("fsingles"), singles = r.singles || [];
+  other.hidden = !singles.length;
+  other.innerHTML = !singles.length ? "" : `<h2><span>Other cards<button type="button" class="tip" popovertarget="tip_other"
+      aria-label="About other cards">?</button></span><span class="n">${nCards(singles.reduce((n, x) => n + x.copies, 0))}</span></h2>
+    <div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Set")}${sortHead("Copies", false, true)}</tr></thead>
+      <tbody>${[...singles].sort((a, b) => a.title.localeCompare(b.title)).map((x) => `<tr><td>${esc(x.title)}</td>
+        <td data-v="${esc(x.pack_name || "")}">${x.pack_name ? esc(x.pack_name) : `<span class="muted">not known</span>`}${x.beyond_set
+          ? `<span class="muted"> · extra</span>` : ""}</td><td data-v="${x.copies}">${x.copies}</td></tr>`).join("")}</tbody></table></div>`;
 }
+// a sortable column's header: the table opens sorted by the first column, A–Z
+const sortHead = (label, on = false, num = false) =>
+  `<th aria-sort="${on ? "ascending" : "none"}"${num ? " data-num" : ""}><button type="button" data-sort>${label}</button></th>`;
 function foundRow(s) {
   const head = `<span><span class="name">${esc(s.name)}</span>${s.count > 1 ? `<span class="boxes">×${s.count}</span>` : ""}
       <span class="ev">${s.copies_seen} of ${s.copies_full} cards</span></span>
@@ -670,24 +681,23 @@ function foundRow(s) {
   return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
     <span class="state"><span class="pill warn">${s.missing_copies} missing</span><span class="chev" aria-hidden="true">›</span></span></button>
     <div class="missw" hidden><table class="miss"><thead><tr>
-      <th aria-sort="ascending"><button type="button" data-sort="title">Card</button></th>
-      <th aria-sort="none"><button type="button" data-sort="copies">Missing</button></th></tr></thead>
-      <tbody>${sortMissing(s.missing, "title", 1).map((m) => `<tr data-title="${esc(m.title)}" data-copies="${m.copies}"><td>${esc(m.title)}</td><td>${m.copies}</td></tr>`).join("")}</tbody></table></div></div>`;
+      ${sortHead("Card", true)}${sortHead("Missing", false, true)}</tr></thead>
+      <tbody>${[...s.missing].sort((a, b) => a.title.localeCompare(b.title)).map((m) => `<tr><td>${esc(m.title)}</td>
+        <td data-v="${m.copies}">${m.copies}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
-const sortMissing = (rows, key, dir) => [...rows].sort((a, b) => (key === "copies" ? (a.copies - b.copies) * dir : 0)
-  || a.title.localeCompare(b.title) * (key === "title" ? dir : 1));
-$("fsets").addEventListener("click", (e) => {
+function sortBy(th) {   // a column header clicked: sort by it; again flips the order. Numbers start with the most;
+  const table = th.closest("table"), i = th.cellIndex, num = th.hasAttribute("data-num");   // ties go A–Z by card
+  const was = th.getAttribute("aria-sort"), dir = was === "none" ? (num ? -1 : 1) : was === "ascending" ? -1 : 1;
+  table.querySelectorAll("th").forEach((h) => h.setAttribute("aria-sort", "none"));
+  th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending");
+  const val = (r) => { const c = r.cells[i]; return c.dataset.v ?? c.textContent; }, name = (r) => r.cells[0].textContent;
+  const body = table.tBodies[0];
+  [...body.rows].sort((a, b) => (num ? (val(a) - val(b)) * dir : val(a).localeCompare(val(b)) * dir)
+    || name(a).localeCompare(name(b))).forEach((r) => body.appendChild(r));
+}
+for (const id of ["fsets", "fsingles"]) $(id).addEventListener("click", (e) => {
   const sb = e.target.closest("button[data-sort]");
-  if (sb) {   // a column header: sort by it; again flips the order (Missing starts with the most)
-    const th = sb.parentElement, key = sb.dataset.sort, table = th.closest("table");
-    const was = th.getAttribute("aria-sort"), dir = was === "none" ? (key === "copies" ? -1 : 1) : was === "ascending" ? -1 : 1;
-    table.querySelectorAll("th").forEach((h) => h.setAttribute("aria-sort", "none"));
-    th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending");
-    const body = table.tBodies[0], rows = [...body.rows];
-    const order = sortMissing(rows.map((r) => ({ title: r.dataset.title, copies: +r.dataset.copies, r })), key, dir);
-    order.forEach((o) => body.appendChild(o.r));
-    return;
-  }
+  if (sb) { sortBy(sb.parentElement); return; }
   const b = e.target.closest("button.pack"); if (!b) return;   // a set with missing cards: its list opens under it
   const open = b.getAttribute("aria-expanded") !== "true";
   b.setAttribute("aria-expanded", open); b.nextElementSibling.hidden = !open;
