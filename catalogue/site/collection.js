@@ -669,11 +669,26 @@ function foundRow(s) {
   if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
   return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
     <span class="state"><span class="pill warn">${s.missing_copies} missing</span><span class="chev" aria-hidden="true">›</span></span></button>
-    <table class="miss" hidden><thead><tr><th>Card</th><th>Missing</th></tr></thead>
-      <tbody>${s.missing.map((m) => `<tr><td>${esc(m.title)}</td><td>${m.copies}</td></tr>`).join("")}</tbody></table></div>`;
+    <div class="missw" hidden><table class="miss"><thead><tr>
+      <th aria-sort="ascending"><button type="button" data-sort="title">Card</button></th>
+      <th aria-sort="none"><button type="button" data-sort="copies">Missing</button></th></tr></thead>
+      <tbody>${sortMissing(s.missing, "title", 1).map((m) => `<tr data-title="${esc(m.title)}" data-copies="${m.copies}"><td>${esc(m.title)}</td><td>${m.copies}</td></tr>`).join("")}</tbody></table></div></div>`;
 }
-$("fsets").addEventListener("click", (e) => {   // a set with missing cards: its list opens under it
-  const b = e.target.closest("button.pack"); if (!b) return;
+const sortMissing = (rows, key, dir) => [...rows].sort((a, b) => (key === "copies" ? (a.copies - b.copies) * dir : 0)
+  || a.title.localeCompare(b.title) * (key === "title" ? dir : 1));
+$("fsets").addEventListener("click", (e) => {
+  const sb = e.target.closest("button[data-sort]");
+  if (sb) {   // a column header: sort by it; again flips the order (Missing starts with the most)
+    const th = sb.parentElement, key = sb.dataset.sort, table = th.closest("table");
+    const was = th.getAttribute("aria-sort"), dir = was === "none" ? (key === "copies" ? -1 : 1) : was === "ascending" ? -1 : 1;
+    table.querySelectorAll("th").forEach((h) => h.setAttribute("aria-sort", "none"));
+    th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending");
+    const body = table.tBodies[0], rows = [...body.rows];
+    const order = sortMissing(rows.map((r) => ({ title: r.dataset.title, copies: +r.dataset.copies, r })), key, dir);
+    order.forEach((o) => body.appendChild(o.r));
+    return;
+  }
+  const b = e.target.closest("button.pack"); if (!b) return;   // a set with missing cards: its list opens under it
   const open = b.getAttribute("aria-expanded") !== "true";
   b.setAttribute("aria-expanded", open); b.nextElementSibling.hidden = !open;
 });
