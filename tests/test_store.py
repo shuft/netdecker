@@ -890,6 +890,32 @@ class SinglesBySetTest(unittest.TestCase):
             self.assertEqual(str(e.exception), error)
         self.assertEqual(self.rows(), {})
 
+    def test_a_row_moved_to_a_set_and_rows_joined_as_the_page_sends_them(self):
+        with self.con:
+            collection.write_singles(self.con, [{"title": "Enigma", "set": "", "copies": 2},
+                                                {"title": "Enigma", "set": "core", "copies": 3},
+                                                {"title": "Wotan", "set": "", "copies": -1}])
+        before = pool.card_pool(self.con)["Enigma"]["copies"]
+        with self.con:  # the page moved Enigma's row with no set to core, joining the one there; Wotan to st
+            collection.write_singles(self.con, [{"title": "Enigma", "set": "core", "copies": 5},
+                                                {"title": "Wotan", "set": "st", "copies": -1}])
+        self.assertEqual(self.rows(), {("Enigma", "core"): 5, ("Wotan", "st"): -1})
+        self.assertEqual(pool.card_pool(self.con)["Enigma"]["copies"], before)  # moving copies changes no total
+        last = self.logged("singles")[-1]
+        self.assertEqual(([(r["code"], r["copies"]) for r in last["before"]], [(r["code"], r["copies"]) for r in last["after"]]),
+                         ([("", 2), ("core", 3), ("", -1)], [("core", 5), ("st", -1)]))
+
+    def test_each_row_stays_within_minus_9_to_9(self):
+        with self.con:
+            collection.write_singles(self.con, [{"title": "Enigma", "set": "core", "copies": 9},
+                                                {"title": "Enigma", "set": "su21", "copies": -9}])
+        self.assertEqual(self.rows(), {("Enigma", "core"): 9, ("Enigma", "su21"): -9})
+        for n in (10, -10):
+            with self.assertRaises(ValueError) as e, self.con:
+                collection.write_singles(self.con, [{"title": "Enigma", "set": "core", "copies": n}])
+            self.assertEqual(str(e.exception), "copies for Enigma must be -9 to 9")
+        self.assertEqual(self.rows(), {("Enigma", "core"): 9, ("Enigma", "su21"): -9})
+
     def test_adding_from_missing(self):
         with self.con:
             self.assertEqual(collection.add_missing(self.con, [{"title": "Enigma", "set": "core", "copies": 2},

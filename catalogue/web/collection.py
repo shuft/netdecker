@@ -218,12 +218,13 @@ def write_checks(con, table):
 
 
 def cards_catalogue():
-    """Every card title, for the Singles view: latest printing's details plus owned copies now."""
-    packs = {p["code"]: p["name"] for p in nrdb.packs()}
+    """Every card title, for Cards → Manually added: latest printing's details, every set it comes in (sets: codes),
+    plus owned copies now."""
+    packs, sets = {p["code"]: p["name"] for p in nrdb.packs()}, card_sets()
     with reading() as con:
         cp = owned.card_pool(con)
     return [{"title": t, "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"],
-             "pack": packs.get(c["pack_code"], c["pack_code"]),
+             "pack": packs.get(c["pack_code"], c["pack_code"]), "sets": sorted(sets.get(t, ())),
              "owned": cp[t]["copies"] if t in cp else 0,
              "sources": cp[t]["sources"] if t in cp else "",
              "parts": cp[t]["parts"] if t in cp else [],
