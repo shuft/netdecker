@@ -257,6 +257,7 @@ function showView() {
   if (v === "cards" && csub === "added") loadCards();
   if (v === "cards" && csub === "all") loadAll();
   if (v === "sets" && ssub === "found") { FMSG = null; loadFound(); }   // a set's result line is for the add just made
+  if (v === "sets" && ssub === "added") loadSwitch();
   if (v === "cards" && csub === "missing") loadMissing();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
@@ -1004,6 +1005,81 @@ $("fsets").addEventListener("click", (e) => {
   const b = e.target.closest("button.pack"); if (!b) return;   // a set with missing cards: its list opens under it
   openSetList(b, b.getAttribute("aria-expanded") !== "true");
 });
+
+/* ---------- the switch to photos first (api/switch): on Sets → Manually added, until hidden, the sets that were
+   manually added before it, each with Add back (api/switch/restore, one set), and the cards that now have fewer
+   copies, under a header that opens like a set's missing cards. Hide asks first, in the page (api/switch/dismiss).
+   After Add back, focus goes to the next set's Add back, else to Hide; after Hide, to the filter. ---------- */
+let SW = null, SWBUSY = false;   // the switch as api/switch gives it; an Add back or Hide on its way
+async function loadSwitch() {
+  const j = await api("api/switch").catch(() => null);
+  if (j && view() === "sets" && setsSub() === "added" && !SWBUSY) { SW = j; renderSwitch(); }
+}
+function renderSwitch() {
+  const el = $("switchnote");
+  el.hidden = !(SW && SW.at && !SW.dismissed);
+  if (el.hidden) { el.innerHTML = ""; return; }
+  const checks = (s) => s.checks.map((c) => `${c.title}: you have ${c.owned}`).join(" · ");
+  const sets = SW.sets.map((s) => `<div class="fset" data-code="${esc(s.code)}"><div class="pack">
+      <span><span class="name">${esc(s.name)}</span><span class="boxes">×${s.count}</span>${s.checks.length ? `<span class="ev">${esc(checks(s))}</span>` : ""}</span>
+      <span></span><span class="state">${s.restored ? ADDED_BACK : `<button type="button" class="btn" data-restore>Add back</button>`}</span></div></div>`).join("");
+  const d = SW.drops, fewer = d.reduce((n, x) => n + x.before - x.after, 0);   // biggest drop first, as the server sends them
+  const drops = d.length ? `<div class="fset"><button type="button" class="pack" aria-expanded="false">
+      <span><span class="name">${nCards(d.length)}, ${nCopies(fewer)} fewer</span></span><span></span>
+      <span class="state"><span class="chev" aria-hidden="true">›</span></span></button>
+    <div class="missw" hidden><table class="miss"><thead><tr>${sortHead("Card")}${sortHead("Before", false, true)}${sortHead("Now", false, true)}</tr></thead>
+      <tbody>${d.map((x) => `<tr><td>${esc(x.title)}</td><td class="num" data-v="${x.before}">${x.before}</td>
+        <td class="num" data-v="${x.after}">${x.after}</td></tr>`).join("")}</tbody></table></div></div>` : "";
+  el.innerHTML = `<div class="swlead"><p>Your sets are now counted from your photos. These were manually added before: add back any that aren't in a binder.</p>
+      <button type="button" class="btn" data-hide>Hide</button></div>
+    <div class="mconfirm" hidden><p>Hide this? The sets stay listed in the change log.</p>
+      <div class="row"><button type="button" class="btn" data-askcancel>Cancel</button><span class="grow"></span><button type="button" class="btn primary" data-hidego>Hide</button></div></div>
+    <div class="msgline" id="swmsg"></div>${sets}${drops}`;
+}
+const ADDED_BACK = `<span class="pill done">Added back</span>`;
+function swMsg(text, cls) { const m = $("swmsg"); if (m) { m.className = "msgline" + (cls ? " " + cls : ""); m.textContent = text; } }
+function swLock(on) {   // every Add back and Hide, while one is on its way
+  SWBUSY = on;
+  $("switchnote").querySelectorAll("[data-restore], [data-hide], [data-hidego]").forEach((b) => { b.disabled = on; });
+}
+function closeHide(refocus) {
+  $("switchnote").querySelector(".mconfirm").hidden = true;
+  if (refocus) $("switchnote").querySelector("[data-hide]").focus();
+}
+async function addBack(row) {   // one set back as manually added; the collection and its counts are read again
+  const code = row.dataset.code, s = SW.sets.find((x) => x.code === code);
+  closeHide(); swMsg(""); swLock(true);
+  const j = await api("api/switch/restore", { codes: [code] }).catch((err) => ({ error: err.message }));
+  swLock(false);
+  if (j.error) { swMsg(`Couldn't add back: ${j.error}`, "err"); row.querySelector("[data-restore]").focus(); return; }
+  SW = j.switch;
+  row.querySelector(".state").innerHTML = ADDED_BACK;
+  swMsg(`Added back ${s ? s.name : code}.`, "ok");
+  const keep = Object.fromEntries(changes().map((k) => [k, draft[k]])), skeep = keepSingles();   // unsaved changes survive
+  CARDLIST = null;
+  load(j.state); Object.assign(draft, keep); putSingles(skeep); render(); renderSingles(); dirty();
+  const rows = [...$("switchnote").querySelectorAll(".fset[data-code]")], next = rows.slice(rows.indexOf(row) + 1)
+    .map((r) => r.querySelector("[data-restore]")).find(Boolean);
+  (next || $("switchnote").querySelector("[data-hide]")).focus();
+}
+async function hideSwitch() {
+  swMsg(""); swLock(true);
+  const j = await api("api/switch/dismiss", {}).catch((err) => ({ error: err.message }));
+  swLock(false);
+  if (j.error) { closeHide(true); swMsg(`Couldn't hide: ${j.error}`, "err"); return; }
+  SW.dismissed = true; renderSwitch(); $("q").focus();
+}
+$("switchnote").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.sort !== undefined) return sortBy(b.parentElement);
+  if (b.classList.contains("pack")) return openSetList(b, b.getAttribute("aria-expanded") !== "true");
+  if (SWBUSY) return;
+  if (b.dataset.restore !== undefined) return addBack(b.closest(".fset"));
+  if (b.dataset.hide !== undefined) { swMsg(""); const ask = $("switchnote").querySelector(".mconfirm"); ask.hidden = false; return ask.querySelector("[data-hidego]").focus(); }
+  if (b.dataset.askcancel !== undefined) return closeHide(true);
+  if (b.dataset.hidego !== undefined) return hideSwitch();
+});
+$("switchnote").addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.closest(".mconfirm")) closeHide(true); });
 
 /* ---------- the Review screen: Photos (each photo with what was read on it) and Cards (the counts) ---------- */
 const rtab = () => (location.hash.split("/")[2] === "cards" ? "cards" : "photos");
