@@ -122,6 +122,19 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 .miss th[data-num], .miss th[data-num] button, .miss td[data-v]:last-child { text-align: right; width: 7em; font-variant-numeric: tabular-nums; }
 .miss td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .missw .nomatch { margin: 10px 12px 0; }
+/* ---------- missing cards: Add on each row (a small form in the row), and Add all shown ---------- */
+.miss td.act { width: 1%; padding-top: 4px; padding-bottom: 4px; text-align: right; white-space: nowrap; }
+.miss td.act .btn { padding: 2px 10px; }
+.addf { display: inline-flex; align-items: center; gap: 8px; }
+.addf label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.addf input, .addf select { padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background-color: var(--field); color: var(--ink); }
+.addf input { width: 4em; }
+.addf select { padding-right: 30px; }
+.mconfirm { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+.mconfirm p { margin: 0 0 8px; }
+.mconfirm .row { display: flex; align-items: center; gap: 8px; }
+.mconfirm .grow { flex: 1; }
+#mmsg:not(:empty) { margin-bottom: 12px; }
 /* ---------- set checks (My sets) ---------- */
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 dialog.sets { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--line); border-radius: 12px;
