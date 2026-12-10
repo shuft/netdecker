@@ -17,9 +17,13 @@ MAX_UNPACKED = 4 * 1024**3        # what a zip may unpack to (photos hardly comp
 MAX_FILES = 3000
 
 
+FLAGGED = "read_state = 'voted' AND flag != '' AND flag != ? AND fixed = 0"  # a counted pocket to check (? validate.SETTLED)
+
+
 def batch_rows(con):
     """slug -> a batch's row, with cards (the copies its pockets hold: db.batch_copies; corrections not counted),
-    titles, what its Review button counts, and its unchecked cards: pockets the reading couldn't settle (review, not
+    titles, what its Review button counts (to_check: pick_set counts the counted cards whose set the reading missed,
+    nrdb.set_unknown, unless flagged already), and its unchecked cards: pockets the reading couldn't settle (review, not
     fixed), not in the collection until checked, and the cards they'd hold at the batch's cards per pocket (such a
     pocket has no number of its own)."""
     out = {r["slug"]: {**r, "cards": 0, "titles": 0} for r in db.rows(con, "SELECT * FROM batches")}
@@ -27,15 +31,20 @@ def batch_rows(con):
         out[r["batch"]]["cards"] += r["copies"]
         out[r["batch"]]["titles"] += 1
     for r in con.execute("SELECT batch, SUM(read_state = 'review' AND fixed = 0) AS review, SUM(fixed) AS fixed, "
-                         "SUM(read_state = 'voted' AND flag != '' AND flag != ? AND fixed = 0) AS flagged, "
+                         f"SUM({FLAGGED}) AS flagged, "
                          "COUNT(*) AS pockets FROM pockets GROUP BY batch", (validate.SETTLED,)):
         if r["batch"] in out:
             out[r["batch"]].update(review=r["review"], fixed=r["fixed"], pockets=r["pockets"], flagged=r["flagged"])
     for r in con.execute("SELECT batch, COUNT(DISTINCT title) AS n FROM corrections WHERE review != '' GROUP BY batch"):
         if r["batch"] in out:
             out[r["batch"]]["fix_checks"] = r["n"]
-    for r in out.values():   # what the batch's Review button counts: pockets the app wasn't sure of, fixes to recheck
-        r["to_check"] = (r.get("review") or 0) + (r.get("flagged") or 0) + (r.get("fix_checks") or 0)
+    for r in db.rows(con, f"SELECT batch, title, printing FROM pockets WHERE {db.COUNTED} AND NOT ({FLAGGED})",
+                     validate.SETTLED):   # counted cards whose set the reading missed (not flagged: those count already)
+        if r["batch"] in out and nrdb.set_unknown(r["title"], r["printing"]):
+            out[r["batch"]]["pick_set"] = out[r["batch"]].get("pick_set", 0) + 1
+    for r in out.values():   # what the batch's Review button counts: pockets the app wasn't sure of, fixes to recheck,
+        r["to_check"] = ((r.get("review") or 0) + (r.get("flagged") or 0) + (r.get("fix_checks") or 0)   # sets to pick
+                         + (r.get("pick_set") or 0))
         r["unchecked"] = r.get("review") or 0
         r["unchecked_cards"] = r["unchecked"] * r["pocket_cards"]
     return out

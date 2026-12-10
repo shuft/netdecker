@@ -154,12 +154,10 @@ def recognise(con, batch=None):
         if not ps:  # not in the card data (it changed since the reading): a single
             singles[t, None, False] += r["copies"]
             continue
-        c = by_code.get(r["printing"])
-        pack = next(iter(ps)) if len(ps) == 1 else c["pack_code"] if c and c["title"] == t else None
-        if pack:
-            settled[pack][t] += r["copies"]
-        else:
+        if nrdb.set_unknown(t, r["printing"]):  # in several packs, its printing not read
             unsettled.append(r)
+        else:
+            settled[next(iter(ps)) if len(ps) == 1 else by_code[r["printing"]]["pack_code"]][t] += r["copies"]
 
     count, ratio = {}, {}  # recognised sets: boxes, and the median they come from
     for p, seen in settled.items():

@@ -245,7 +245,7 @@ window.addEventListener("hashchange", () => {
   if (undoing) { undoing = false; if (location.hash === shownHash) return; }   // back where it was
   const n = history.state && Number.isInteger(history.state.n) ? history.state.n : null;   // null: a new entry
   const stay = shownHash.startsWith("#batch/") && shownHash.split("/").slice(0, 2).join("/") === location.hash.split("/").slice(0, 2).join("/")
-    && rtab() === "photos" && !pocketLink() && !pocketLink(shownHash);   // to or from a link to a pocket: the open one may change
+    && rtab() === "photos";
   if (!stay && pHold()) { undoing = true; history.go(n !== null && n < hIdx ? 1 : -1); return; }
   if (n === null) { hIdx += 1; history.replaceState({ ...(history.state || {}), n: hIdx }, ""); } else hIdx = n;
   shownHash = location.hash; showView();
@@ -668,21 +668,8 @@ async function loadFound() {
   if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return; }
   const tip = `<button type="button" class="tip" popovertarget="tip_found" aria-label="About sets in your photos">?</button>`;
   const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";
-  const unclear = r.unsettled || [], n = unclear.reduce((k, u) => k + u.copies, 0);
-  el.innerHTML = `<h2><span>${r.sets.length ? `${nOf(r.sets.length, "set")} in your photos` : "Sets in your photos"}${tip}</span>${n
-    ? `<span class="unclear"><button type="button" class="linkish" id="funclear" aria-expanded="${unclearOpen}"><span class="pill warn">${nCards(n)}</span>
-      set not clear<span class="chev" aria-hidden="true">›</span></button><button type="button" class="tip" popovertarget="tip_unclear" aria-label="About set not clear">?</button></span>` : ""}</h2>` +
-    (n ? unclearTable(unclear) : "") +
+  el.innerHTML = `<h2><span>${r.sets.length ? `${nOf(r.sets.length, "set")} in your photos` : "Sets in your photos"}${tip}</span></h2>` +
     (empty ? `<div class="fset"><div class="pack"><span class="ev">${empty}</span></div></div>` : r.sets.map(foundRow).join(""));
-}
-/* The cards whose set isn't clear: a row per pocket, its card linking to the pocket on the Review screen. */
-let unclearOpen = false;
-const pocketHash = (u) => `#batch/${[u.name, "photos", u.photo, u.pos].map(encodeURIComponent).join("/")}`;
-function unclearTable(list) {
-  return `<div class="missw fclear"${unclearOpen ? "" : " hidden"}><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Binder")}${sortHead("Photo")}</tr></thead>
-    <tbody>${[...list].sort((a, b) => a.title.localeCompare(b.title) || a.name.localeCompare(b.name) || a.photo.localeCompare(b.photo)).map((u) =>
-      `<tr><td><a href="${pocketHash(u)}">${esc(u.title)}</a>${u.copies > 1 ? `<span class="muted"> ×${u.copies}</span>` : ""}</td>
-        <td>${esc(u.name)}</td><td>${esc(u.photo)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 // a sortable column's header: the table opens sorted by the first column, A–Z
 const sortHead = (label, on = false, num = false) =>
@@ -712,9 +699,6 @@ function sortBy(th) {   // a column header clicked: sort by it; again flips the 
 $("fsets").addEventListener("click", (e) => {
   const sb = e.target.closest("button[data-sort]");
   if (sb) { sortBy(sb.parentElement); return; }
-  if (e.target.closest("#funclear")) {   // set not clear: its table opens under the summary line
-    unclearOpen = !unclearOpen; $("funclear").setAttribute("aria-expanded", unclearOpen); $("fsets").querySelector(".fclear").hidden = !unclearOpen; return;
-  }
   const b = e.target.closest("button.pack"); if (!b) return;   // a set with missing cards: its list opens under it
   const open = b.getAttribute("aria-expanded") !== "true";
   b.setAttribute("aria-expanded", open); b.nextElementSibling.hidden = !open;
@@ -722,18 +706,6 @@ $("fsets").addEventListener("click", (e) => {
 
 /* ---------- the Review screen: Photos (each photo with what was read on it) and Cards (the counts) ---------- */
 const rtab = () => (location.hash.split("/")[2] === "cards" ? "cards" : "photos");
-/* A link to one pocket, #batch/<name>/photos/<photo>/<pos> (each part encoded): the Photos tab on that photo, with the
-   pocket's form open. null for any other address. */
-function pocketLink(hash = location.hash) {
-  const [, , tab, photo, pos] = hash.split("/");
-  return tab === "photos" && photo && pos ? { photo: decodeURIComponent(photo), pos: decodeURIComponent(pos) } : null;
-}
-function goToPocket() {   // the photos loaded: show the linked pocket, if the batch has it
-  const to = pocketLink(), i = to ? PH.photos.findIndex((x) => x.photo === to.photo) : -1;
-  if (i < 0 || !PH.photos[i].pockets.some((k) => k.pos === to.pos)) return false;
-  pIdx = i; pSel = to.pos; pTodo = false; pFocus = to.pos; return true;
-}
-let pFocus = null;   // the linked pocket: its Printing box takes the focus, ready to pick
 function showReview(name) {
   const tab = rtab(), enc = encodeURIComponent(name);
   $("rtitle").textContent = `Review: ${name}`;
@@ -748,6 +720,8 @@ const SETTLED = "settled by the close-up read";   // a pocket the close-up decid
 const POSRE = /^(?:([LR])-)?r(\d+)c(\d+)$/;
 const photoUrl = (ph, w, turn) => `api/batches/${encodeURIComponent(PH.name)}/photo/${encodeURIComponent(ph.photo)}.jpg?${w ? `w=${w}&` : ""}${turn ? `t=${turn}&` : ""}v=${ph.v || 0}`;
 const needsCheck = (k) => k.state === "review" || (k.state === "voted" && !!k.flag && k.flag !== SETTLED);
+const pickSet = (k) => !!k.pick_set && !needsCheck(k);   // counted, but its set wasn't read: one to check, to pick its set
+const toCheck = (k) => needsCheck(k) || pickSet(k);
 function posWords(pos) {
   const m = POSRE.exec(pos);
   return m ? `${m[1] ? (m[1] === "L" ? "Left page, " : "Right page, ") : ""}row ${m[2]}, column ${m[3]}` : "Not placed on the photo";
@@ -773,14 +747,14 @@ function fillTitles() {   // every card title, for the pocket editor's Card box
 }
 
 async function openPhotos(name) {
-  if (PH && PH.name === name) { goToPocket(); return renderPhotos(); }
+  if (PH && PH.name === name) return renderPhotos();
   PH = null; pIdx = 0; pSel = null; GED = null; pMsg("", "");
   $("pframe").innerHTML = `<div class="gone">Loading photos…</div>`; $("pstrip").innerHTML = ""; $("ppanel").innerHTML = ""; $("rmeta").textContent = "";
   const j = await api(`api/batches/${encodeURIComponent(name)}/photos`).catch((err) => ({ error: err.message }));
   if (j.error) { $("pframe").innerHTML = `<div class="gone">${esc(j.error)}</div>`; return; }
   PH = j;
   if (PH.reading && !GWATCH) { GWATCH = PH.reading; showReading(0); watchReading(name); }
-  goToPocket(); renderPhotos();
+  renderPhotos();
 }
 async function reloadPhotos() {   // after a change: the same photo and pocket, fresh from the server
   const j = await api(`api/batches/${encodeURIComponent(PH.name)}/photos`).catch(() => null);
@@ -801,14 +775,14 @@ function renderPhotos() {
   const photos = PH.photos, all = photos.flatMap((x) => x.pockets);
   const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold:
   const counted = all.filter((k) => k.counted), cards = counted.reduce((n, k) => n + (k.cards || per), 0);   // each its own number, else the batch's
-  const todo = all.filter(needsCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
+  const todo = all.filter(toCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
   $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nOf(cards, "card")})`
     : `${nOf(cards, "card")} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
   $("pstrip").innerHTML = photos.map((x, i) => {
-    const n = x.pockets.filter(needsCheck).length;
+    const n = x.pockets.filter(toCheck).length;
     return `<button class="pthumb${i === pIdx ? " on" : ""}" data-i="${i}" title="${esc(x.photo)}${n ? `: ${n} to check` : ""}">`
       + `${x.image ? `<img src="${photoUrl(x, 160)}" alt="" loading="lazy">` : `<img alt="">`}${n ? `<span class="n">${n}</span>` : ""}${esc(x.photo)}</button>`;
   }).join("");
@@ -826,7 +800,7 @@ function renderPhotos() {
     + (editing ? `<svg class="gsvg" id="gsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>`
       + GED.pages.flatMap((pg, p) => pg.corners.map((_, c) => `<span class="gh" data-page="${p}" data-corner="${c}"></span>`)).join("") : "")
     + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
-      return `<button class="pk ${k.state}${k.state === "voted" && needsCheck(k) ? " flag" : ""}${pSel === k.pos ? " on" : ""}" data-pos="${esc(k.pos)}"
+      return `<button class="pk ${k.state}${k.state !== "review" && toCheck(k) ? " flag" : ""}${pSel === k.pos ? " on" : ""}" data-pos="${esc(k.pos)}"
         data-style="left:${x1 * 100}%;top:${y1 * 100}%;width:${(x2 - x1) * 100}%;height:${(y2 - y1) * 100}%"
         title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${k.counted ? `<span class="ncopies${k.cards ? " own" : ""}">×${k.cards || per}</span>` : ""}${pocketLabel(k)}</button>`; }).join(""));
   $("punplaced").hidden = !loose.length;
@@ -924,6 +898,7 @@ function renderPanel() {
   pTodo = false; PF = null; $("ppanel").classList.remove("todo");
   const flag = k.flag && k.flag !== SETTLED;
   const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
+    : pickSet(k) ? ["flag", "Counted, but its set wasn't read. Pick the set below."]
     : k.state === "fixed" ? ["fixed", k.title ? "Changed by you. Counted as shown." : "Changed by you: no card here."]
     : k.state === "empty" ? ["empty", "An empty sleeve. If there's a card here, type its name and press Save."]
     : flag ? ["flag", `${flagWords(k.flag, k)} It's counted as shown until you change it.`]
@@ -960,7 +935,6 @@ function renderPanel() {
   $("ppanel").hidden = false; placePanel();
   PF = { ...pformNow(), confirm: needsCheck(k) };   // to check: Confirm (or Save) accepts it as shown, with nothing changed
   if (title && !(PH.printings || {})[title]) lookUpPrintings(title);
-  if (pFocus === k.pos) $("pp-print").focus({ preventScroll: true });
 }
 function placePanel() {   // beside the photo, level with the card (the to-check list: under its button), inside the window
   const pop = $("ppanel"); if (pop.hidden) return;
@@ -992,12 +966,13 @@ async function lookUpPrintings(title) {
 }
 function renderTodo() {   // the header's "N to check": what this batch still needs looking at
   $("ppanel").classList.add("todo");
-  const items = PH.photos.flatMap((x, i) => x.pockets.filter(needsCheck).map((k) => ({ i, photo: x.photo, k })));
+  const items = PH.photos.flatMap((x, i) => x.pockets.filter(toCheck).map((k) => ({ i, photo: x.photo, k })));
   const rechecks = Object.entries(PH.corrections || {}).filter(([, c]) => c.review);
   $("ppanel").innerHTML = `<button class="x" data-pp="close" aria-label="Close">×</button><h3>To check</h3><div class="sub">Click one to go to it. Any card on the photo can be clicked to see what was read there, or to change it.</div>`
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
-        <b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
-        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span></button>`).join("")}</div>` : "")
+        ${pickSet(k) ? `<b>${esc(k.title)}: pick its set</b><span>${esc(photo)} · ${esc(posWords(k.pos))}</span>`
+          : `<b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
+        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span>`}</button>`).join("")}</div>` : "")
     // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
         <p>${esc(c.review)}</p>
@@ -1036,7 +1011,7 @@ async function recheck(title, keep) {   // an earlier change on the Cards tab: k
 }
 function alertPanel(text) { $("ppanel").insertAdjacentHTML("afterbegin", `<p class="msgline err lead">${esc(text)}</p>`); }
 
-function choose(i, pos) { if ((i !== pIdx || pos !== pSel) && pHold()) return; pIdx = i; pSel = pos; pFocus = null; if (pos) pTodo = false; renderPhotos(); }
+function choose(i, pos) { if ((i !== pIdx || pos !== pSel) && pHold()) return; pIdx = i; pSel = pos; if (pos) pTodo = false; renderPhotos(); }
 function closePanel() { pTodo = false; choose(pIdx, null); }
 $("rmeta").addEventListener("click", (e) => { if (!e.target.closest("#rtodo") || pHold()) return; pTodo = !pTodo || !!pSel; pSel = null; renderPhotos(); });
 document.addEventListener("mousedown", (e) => {   // a click away from the pop-over closes it (cards, photos and the list open their own)

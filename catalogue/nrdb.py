@@ -2,6 +2,7 @@
 
 cards() packs() cycles() prebuilts()  each file's "data" list
 latest()                               title -> its latest printing (the one whose side, faction and type count)
+set_unknown(title, printing)           a counted card whose set the reading missed (to pick on the Review screen)
 image_url(code)                        where a card's image is (NetrunnerDB's own address, or NRDB_IMAGES)
 decklist_files()                       the saved decklists, a file per day
 symbol(cycle_code)                     a cycle's set symbol, an SVG file (symbols.py), or None
@@ -60,6 +61,27 @@ def latest():
         if _cache.get("latest", (None,))[0] is not data:
             _cache["latest"] = (data, {c["title"]: c for c in sorted(data, key=lambda c: c["code"])})
         return _cache["latest"][1]
+
+
+def _title_packs():
+    """title -> (its packs, its card codes)."""
+    data = cards()
+    with _lock:
+        if _cache.get("title_packs", (None,))[0] is not data:
+            idx = {}
+            for c in data:
+                ps, codes = idx.setdefault(c["title"], (set(), set()))
+                ps.add(c["pack_code"]); codes.add(c["code"])
+            _cache["title_packs"] = (data, idx)
+        return _cache["title_packs"][1]
+
+
+def set_unknown(title, printing):
+    """A card whose set isn't known: its title is in more than one pack, and its printing isn't one of the title's
+    cards (the reading missed the collector number). A title in one pack, or not in the card data, is never one.
+    suggest_sets.recognise lists such pockets as unsettled; the Review screen lists them to check."""
+    packs_codes = _title_packs().get(title)
+    return bool(packs_codes) and len(packs_codes[0]) > 1 and printing not in packs_codes[1]
 
 
 def image_url(code):
