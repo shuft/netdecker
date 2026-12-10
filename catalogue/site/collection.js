@@ -494,8 +494,8 @@ const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
 // a batch's cards not counted yet (pockets still to check): the cards in a pill, with a (?)
 function uncheckedLine(b) {
   if (!b.unchecked_cards) return "";
-  const key = `unchk${B.indexOf(b)}`;
-  return `<div class="meta"><span class="pill warn">${nOf(b.unchecked_cards, "card")}</span> not counted yet<button type="button"
+  const key = `unchk_${encodeURIComponent(b.name)}`;   // the batch's own: no whitespace, so a valid id
+  return `<div class="meta"><span class="pill warn">${nCards(b.unchecked_cards)}</span> not counted yet<button type="button"
     class="tip" popovertarget="tip_b_${key}" aria-label="About cards not counted yet">?</button></div>
     ${tipBox("b", key, "Check these cards on Review to count them.")}`;
 }
