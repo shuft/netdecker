@@ -186,6 +186,13 @@ class RecogniseTest(unittest.TestCase):
         one = self.sets(suggest_sets.recognise(self.con, "b1"))["core"]  # one batch's: the photos alone
         self.assertEqual((one["copies_added"], one["missing_copies"]), (0, 10))
 
+    def test_a_set_whose_gaps_are_all_filled_by_copies_manually_added_misses_nothing(self):
+        self.batch("b1", self.ONE_CORE, per=3)
+        self.add(*[(m["title"], "core", m["copies"]) for m in self.sets(suggest_sets.recognise(self.con))["core"]["missing"]])
+        core = self.sets(suggest_sets.recognise(self.con))["core"]
+        self.assertEqual((core["copies_seen"], core["copies_added"], core["copies_full"], core["missing_copies"],
+                          core["missing"]), (14, 10, 24, 0, []))
+
     def test_a_set_isnt_discovered_and_has_no_more_boxes_from_copies_manually_added(self):
         self.batch("b1", [("Corroder", "core", None), ("Diesel", "core", None)])   # two core titles: not a set
         self.add(*[(t, "core", 9) for t in ("Ice Wall", "Snare!", "Enigma", "Wyrm", "Hedge Fund")])

@@ -806,7 +806,7 @@ const sortHead = (label, on = false, num = false) =>
   `<th aria-sort="${on ? "ascending" : "none"}"${num ? " data-num" : ""}><button type="button" data-sort>${label}</button></th>`;
 function foundRow(s) {
   const head = `<span><span class="name">${esc(s.name)}</span>${s.count > 1 ? `<span class="boxes">×${s.count}</span>` : ""}
-      <span class="ev">${s.copies_seen} of ${nCopies(s.copies_full)}</span></span>
+      <span class="ev">${(s.copies_seen + s.copies_added).toLocaleString()} of ${nCopies(s.copies_full)}${s.copies_added ? `, ${s.copies_added.toLocaleString()} manually added` : ""}</span></span>
     <span class="yr">${(s.date || "").slice(0, 4)}</span>`;
   if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
   return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
