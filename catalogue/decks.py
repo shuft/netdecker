@@ -8,7 +8,8 @@ index()                  every published decklist in nrdb/decklists, read once a
 build(con, max_missing)  what decks.html shows, from the cards you own now (pool.py):
                            js      the page's data, as UTF-8 bytes: window.CARDS = {…}; window.DECKS = […];
                                    CARDS  title-keyed info for every card the page can show: owned copies, binder
-                                          locations, copies confirmed by hand (set checks), sources, text, image code
+                                          locations (copies not in them are in a manually added set, or manually
+                                          added), text, image code
                                    DECKS  published lists (both sides) you can build or are at most max_missing cards
                                           short of (default 3: the most-wanted view looks one card further than the
                                           deck filters), best score first
@@ -194,12 +195,8 @@ def build(con, max_missing=3):
             "pack": ix.pack_names.get(c["pack_code"], c["pack_code"]),
             "printed": ix.printed[t],
             "owned": int(p["copies"]) if p else 0,
-            "sources": p["sources"] if p else "",
             "binders": binders.get(t, ""),
-            "seen": int(p["seen"]) if p else 0,
         }
-        if p and p["confirmed"]:
-            e["confirmed"] = p["confirmed"]  # copies you checked as there that the photos may not show
         for k in ("strength", "memory_cost", "advancement_cost", "agenda_points", "trash_cost",
                   "minimum_deck_size", "influence_limit", "base_link", "uniqueness"):
             if c.get(k) is not None:

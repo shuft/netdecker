@@ -59,16 +59,16 @@ function row(p) {
       <button data-d="1" aria-label="one more">+</button></span></div>`;
 }
 
-/* ---------- set dialog: how many of a set's copies you have, checked by hand ---------- */
-// Each card sits on one tab, by its saved state: To check (photos didn't show every copy, not checked yet),
-// Have (every copy seen in the photos or confirmed by you), Missing (checked, fewer than the set holds).
+/* ---------- set dialog: how many of a manually added set's copies you have, checked by hand ---------- */
+// Each card sits on one tab, by its saved state: To check (not checked yet), Have (you have every copy),
+// Missing (checked, fewer than the set holds). A manually added set isn't in a binder: the photos check none of it.
 let SET = null, ctab = "check";              // SET: {code, name, cards} while the dialog is open
 let cdraft = {}, csaved = {};                // title -> [owned (null: not checked), note]
 const cget = (t) => cdraft[t] || [null, ""];
 const same = (a, b) => JSON.stringify(a || [null, ""]) === JSON.stringify(b || [null, ""]);
 const cchanges = () => [...new Set([...Object.keys(cdraft), ...Object.keys(csaved)])].filter((t) => !same(cdraft[t], csaved[t]));
 const tabOf = (c) => { const n = (csaved[c.title] || [null])[0];
-  return n !== null ? (n < c.copies ? "missing" : "have") : c.seen >= c.copies ? "have" : "check"; };
+  return n !== null ? (n < c.copies ? "missing" : "have") : "check"; };
 const TABS = [["check", "To check"], ["have", "Have"], ["missing", "Missing"]];
 
 async function openSet(code) {
@@ -92,11 +92,11 @@ function renderSet() {
   if (!SET.cards) { $("dbody").innerHTML = `<p class="hint">${SET.error ? esc(SET.error) : "Loading cards…"}</p>`; $("dtabs").innerHTML = ""; return; }
   const by = { check: [], have: [], missing: [] };
   for (const c of SET.cards) by[tabOf(c)].push(c);
-  const copies = SET.cards.reduce((n, c) => n + c.copies, 0), seen = SET.cards.reduce((n, c) => n + c.seen, 0);
-  $("dmeta").textContent = `${nCards(SET.cards.length)}, ${nCopies(copies)} in the set · ${nCopies(seen)} found in your photos`;
+  const copies = SET.cards.reduce((n, c) => n + c.copies, 0);
+  $("dmeta").textContent = `${nCards(SET.cards.length)}, ${nCopies(copies)} in the set`;
   $("dtabs").innerHTML = TABS.map(([k, label]) => `<button data-tab="${k}" class="${k === ctab ? "on" : ""}">${label}<span class="n">${by[k].length}</span></button>`).join("");
   const list = by[ctab].sort((a, b) => a.title.localeCompare(b.title));
-  const empty = { check: "Nothing to check: every card was found in your photos or manually checked.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
+  const empty = { check: "Nothing to check: every card was manually checked.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
   $("dbody").innerHTML = list.length ? list.map(checkRow).join("") : `<p class="hint">${empty}</p>`;
   const unchecked = ctab === "check" && list.some((c) => cget(c.title)[0] === null);
   $("dall").hidden = !unchecked;
@@ -108,17 +108,15 @@ function renderSet() {
 }
 function checkRow(c) {
   const [n, note] = cget(c.title), checked = n !== null, own = checked ? n : c.copies;
-  const photos = c.seen >= c.copies ? "all found in photos" : `${c.seen} found in photos`;
-  const status = !checked ? (c.seen >= c.copies ? "" : "not checked") : n < c.copies ? `you have ${n}: ${c.copies - n} missing` : "manually checked";
-  const fixed = !checked && c.seen >= c.copies;   // the photos showed every copy: nothing to check
+  const status = !checked ? "not checked" : n < c.copies ? `you have ${n}: ${c.copies - n} missing` : "manually checked";
   return `<div class="ccard${same(cdraft[c.title], csaved[c.title]) ? "" : " changed"}" data-t="${esc(c.title)}">
     <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(c.title)}</span>
-      <span class="ev">${esc([c.side, c.type, `${c.copies} in set`, photos, status].filter(Boolean).join(" · "))}</span></span>
+      <span class="ev">${esc([c.side, c.type, `${c.copies} in set`, status].filter(Boolean).join(" · "))}</span></span>
     <span class="cact">${checked ? `<button class="linkish" data-clear="1" title="Undo your check">clear</button>`
-      : fixed ? "" : `<button class="btn" data-ok="1" title="I have all ${c.copies}">✓</button>`}</span>
-    ${fixed ? "<span></span>" : `<span class="step"><span class="lbl">own</span><button data-d="-1" ${own > 0 ? "" : "disabled"} aria-label="one fewer">−</button>
+      : `<button class="btn" data-ok="1" title="I have all ${c.copies}">✓</button>`}</span>
+    <span class="step"><span class="lbl">own</span><button data-d="-1" ${own > 0 ? "" : "disabled"} aria-label="one fewer">−</button>
       <b class="${checked ? (n < c.copies ? "neg" : "") : "assumed"}">${own}</b>
-      <button data-d="1" ${own < c.copies ? "" : "disabled"} aria-label="one more">+</button></span>`}
+      <button data-d="1" ${own < c.copies ? "" : "disabled"} aria-label="one more">+</button></span>
     <input type="text" class="cnote" maxlength="200" placeholder="Note (optional)" value="${esc(note)}" ${checked ? "" : "hidden"}></div>`;
 }
 function closeSet() { SET = null; $("setdlg").close(); }
@@ -766,8 +764,8 @@ async function loadAll() {
   filterTable($("aq"), el);
 }
 function fromText(from) {   // "Binder 1 ×2 · Core Set ×3 · manually added ×1": the copies only when there's more than one source;
-  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a set you own: its name; copies taken off:
-  // "−1 manually removed"
+  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a manually added set: its name; copies
+  // taken off: "−1 manually removed"
   const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
   return from.map((f) => f.set !== undefined ? `${f.name}${x(f.copies)}`
     : f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`

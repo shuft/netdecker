@@ -12,7 +12,8 @@ Usage:
 Where: paths.DB ($NETDECKER_DB, else catalogue/netdecker.db). The container sets /data/collection/netdecker.db.
 
 In the database (the state you own):
-  products     sets and pre-built decks owned: code, kind, count, name, evidence
+  products     sets and pre-built decks manually added, for sets that aren't in a binder: code, kind, count, name,
+               evidence. Their copies add to the photos' (pool.py)
   batches      photo batches: slug (runs/<slug>), name (Photos/<name>), side, the hints its prompt was filled in with
                (factions, sets, note: see ocr.py), when read, when photos were removed, and cards per pocket
                (pocket_cards, 1 to 4): how many copies each counted pocket holds, the front card and any behind it
@@ -32,9 +33,14 @@ In the database (the state you own):
   singles      copies manually added (random buys) or manually removed (lost, traded), per card and set (code: the
                set they came in; '' when not known). Each row -99 to 99, not 0; a card's copies are the sum of its rows,
                never below 0
-  set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
+  set_checks   per manually added set and title, checked by hand: how many of its copies you have (fewer = missing)
+  products_before, set_checks_before
+               the sets and set checks the switch to photos first moved out (schema 7: switch.py), each with
+               moved_at; kept for the record, and copied back when one is restored
   assembled    decks you've built from your cards (their cards are in use)
-  settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults)
+  settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults),
+               and switch_dismissed: when the notice about the switch was dismissed
+  meta         schema_version; switch: what the switch to photos first moved, and the cards whose copies it dropped
   changes      every write: when, what, and the rows before and after (an API key shows only as "(set)")
 Kept as files: the NetrunnerDB cache (nrdb/), raw OCR runs (runs/), photos, card images.
 
@@ -43,7 +49,8 @@ saves <db>-snapshot.db (SQLite's backup API, then an atomic rename) and <db>-dum
 diffable): back up those, not the live file. And backups/<db>-<day>.db: the collection as it was at the end of each
 of the last 14 days that had changes (keep_day), for when a mistake has already reached the snapshot. To restore:
 stop the app, copy the snapshot (or a day's copy) over netdecker.db, delete netdecker.db-wal and netdecker.db-shm,
-start the app.
+start the app. The switch to photos first (schema 7) first saves backups/<db>-before-switch.db: the collection as
+it was.
 """
 import csv, json, os, shutil, sqlite3, sys, threading, time
 from datetime import date
@@ -53,8 +60,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 6  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
-#                     5: pockets.cards; 6: singles per card and set (singles.code)
+SCHEMA_VERSION = 7  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
+#                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py)
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -101,6 +108,20 @@ CREATE TABLE IF NOT EXISTS set_checks (
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (code, title));
+CREATE TABLE IF NOT EXISTS products_before (
+  code TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '',
+  moved_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS set_checks_before (
+  code TEXT NOT NULL,
+  title TEXT NOT NULL,
+  owned INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  moved_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -152,21 +173,26 @@ def connect(path=None):
             if key not in _ready:
                 con.execute("PRAGMA journal_mode = WAL")  # kept in the file: once is enough
                 con.executescript(SCHEMA)
-                upgrade(con)
+                upgrade(con, path)
                 _ready.add(key)
     return con
 
 
-def read_only(path=None):
+def read_only(path=None, older=False, immutable=False):
     """A connection that can only read the database (paths.DB unless given): for reports run by hand on a live or
     copied collection. Nothing is created or brought up to date: a database at another schema version is refused
-    (RuntimeError), and a missing file is an error. A copy or snapshot in a folder it can't write to (no -shm file to
-    make) is opened immutable."""
+    (RuntimeError; older: one from an older version is read as it is), and a missing file is an error. A copy or
+    snapshot in a folder it can't write to (no -shm file to make) is opened immutable; immutable: always, so not even
+    a -shm file is made (a database with changes still in its -wal file is refused: they'd be missed)."""
     path = Path(path or DB)
     if not path.is_file():
         raise FileNotFoundError(f"no database at {path}")
     uri = f"{path.resolve().as_uri()}?mode=ro"
-    con = sqlite3.connect(uri, uri=True, timeout=15)
+    wal = path.with_name(path.name + "-wal")
+    if immutable and wal.is_file() and wal.stat().st_size:
+        raise RuntimeError(f"{path} has changes not yet written into it ({wal.name}): read a copy of the app's "
+                           f"snapshot instead, or stop the app first")
+    con = sqlite3.connect(uri + ("&immutable=1" if immutable else ""), uri=True, timeout=15)
     try:
         version = schema_version(con)
     except sqlite3.OperationalError as e:
@@ -176,7 +202,7 @@ def read_only(path=None):
         con.close()
         con = sqlite3.connect(uri + "&immutable=1", uri=True, timeout=15)
         version = schema_version(con)
-    if version != SCHEMA_VERSION:
+    if version > SCHEMA_VERSION or version < SCHEMA_VERSION and not older:
         con.close()
         raise RuntimeError(newer_schema(version) if version > SCHEMA_VERSION else
                            f"the database is from an older Netdecker (schema {version}; this code knows "
@@ -202,9 +228,11 @@ def newer_schema(version):
             f"code, or restore a backup made by this version")
 
 
-def upgrade(con):
+def upgrade(con, path=None):
     """Bring a database made by an older version up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds new tables;
-    new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong."""
+    new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong. path:
+    the database's file, beside which the switch to photos first saves its backup (none: no backup, for a copy in
+    memory)."""
     row = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     if row and int(row["value"]) > SCHEMA_VERSION:
         raise RuntimeError(newer_schema(row["value"]))
@@ -220,6 +248,7 @@ def upgrade(con):
                 if "duplicate column" not in str(e):
                     raise
     singles_by_set(con)
+    photos_first(con, path)
     if not row or int(row["value"]) < SCHEMA_VERSION:
         con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (str(SCHEMA_VERSION),))
@@ -246,6 +275,34 @@ def singles_by_set(con):
     except BaseException:
         con.rollback()
         raise
+
+
+def photos_first(con, path=None):
+    """Schema 7: the photos are the source of truth (switch.py). Every set and set check moves to products_before and
+    set_checks_before, after a backup of the database as it was (backups/<db>-before-switch.db, beside path), with a
+    report of the cards whose copies drop. One transaction, schema 7 included: a connection that got there first
+    leaves nothing to do. A new database has nothing to move."""
+    if schema_version(con) >= 7:
+        return
+    con.commit()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if schema_version(con) < 7:
+            import switch
+            switch.move(con, path)
+            con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '7') "
+                        "ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+        con.commit()
+    except BaseException:
+        con.rollback()
+        raise
+
+
+def before_switch_file(path):
+    """Where the switch to photos first keeps the database as it was: backups/<db>-before-switch.db, beside it. Not a
+    day's copy: keep_day never removes it."""
+    path = Path(path)
+    return path.parent / "backups" / f"{path.stem}-before-switch.db"
 
 
 def rows(con, sql, *args):
@@ -485,13 +542,10 @@ def report(con):
     import pool
     coll, cp = pool.collection(con), pool.card_pool(con)
     unseen = [r for r in cp.values() if r["seen"] == 0]
-    over = [(t, r) for t, r in cp.items() if r["note"]]
     print(f"collection: {sum(r['copies'] for r in coll.values())} cards in {sum(r['pockets'] for r in coll.values())} "
           f"pockets, {len(coll)} titles, {sum(1 for r in coll.values() if r['check'])} to check")
-    print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards; "
-          f"not seen in binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
-    for t, r in sorted(over):
-        print(f"  more seen than owned: {t}: {r['seen']} seen vs {r['copies']} copies ({r['sources']})")
+    print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards (the binders, plus the manually "
+          f"added sets and cards); not in the binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
 
 
 def export(con, out):

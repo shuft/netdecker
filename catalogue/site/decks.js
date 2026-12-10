@@ -330,8 +330,7 @@ function where(t, q, d) {
     const first = c.binders.split(" ")[0].split(":")[0];
     return { key: first, label: c.binders.split(" ").map((x) => BINDER(x.split(":")[0])).join(", ") };
   }
-  if (c.confirmed >= q) return { key: "zx-confirmed", label: "not in your binders" };   // owned: you checked enough copies of a set you added
-  return { key: "zy-unseen", label: "not in binder photos (in a pre-made deck?)" };
+  return { key: "zx-elsewhere", label: "not in your binders" };   // owned: in a manually added set, or manually added
 }
 
 function line(t, q, d, showWhere) {
@@ -355,8 +354,7 @@ function cardsTab(d) {
 function pullTab(d) {
   const groups = {};
   for (const [t, q] of d.cards) (groups[where(t, q, d).key] ||= []).push([t, q]);
-  const label = (k) => k === "zx-confirmed" ? "Not in your binders"
-    : k === "zy-unseen" ? "Not in binder photos: probably in a pre-made deck" : k === "zz-short" ? "Missing, or in an assembled deck" : BINDER(k);
+  const label = (k) => k === "zx-elsewhere" ? "Not in your binders" : k === "zz-short" ? "Missing, or in an assembled deck" : BINDER(k);
   return Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
     ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "owned")).join("")}</div>`).join("");
 }
