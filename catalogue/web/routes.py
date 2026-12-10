@@ -133,7 +133,7 @@ def save_products(req):
 
 @route("POST", "/api/missing/add")
 def add_missing(req):
-    """{"cards": [{title, set, copies}]}: Sets → Missing's Add and Add all shown. Each card's copies are added to its
+    """{"cards": [{title, set, copies}]}: Cards → Missing's Add and Add all shown. Each card's copies are added to its
     manually added copies in that set (a set it comes in), which fill that set's missing cards. One transaction."""
     with LOCK:
         with writing() as con:

@@ -123,7 +123,7 @@ def write_singles(con, table):
 
 
 def add_missing(con, items):
-    """Sets → Missing: items [{title, set, copies}], copies 1 to 9 added to that card and set's manually added copies
+    """Cards → Missing: items [{title, set, copies}], copies 1 to 9 added to that card and set's manually added copies
     (a card and set sent twice: added together); a card's copies there stay 9 at most. Logged as one change. Returns
     (cards, copies) added."""
     if not (isinstance(items, list) and items and all(isinstance(x, dict) for x in items)):

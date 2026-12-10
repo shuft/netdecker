@@ -850,7 +850,7 @@ class OwnedTest(unittest.TestCase):
 
 
 class SinglesBySetTest(unittest.TestCase):
-    """Copies manually added per card and set: the singles editor's rows, and adding from Sets → Missing."""
+    """Copies manually added per card and set: the singles editor's rows, and adding from Cards → Missing."""
 
     def setUp(self):
         self.con = fresh_db()

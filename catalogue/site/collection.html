@@ -124,7 +124,7 @@
     </div>
   </div>
   <div id="view-sets">
-    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a><a href="#sets/missing" data-sub="missing">Missing</a></nav>
+    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a></nav>
     <div id="sets-found">
       <section class="fsets" id="fsets"></section>
       <div popover id="tip_found" class="tipbox">The sets are worked out from the cards in your photos, and a set's missing
@@ -137,19 +137,19 @@
     </div>
     <div id="sets"></div>
     </div>
-    <div id="sets-missing" hidden>
+  </div>
+  <div id="view-cards" hidden>
+    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/missing" data-sub="missing">Missing</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
+    <div id="cards-all">
+      <div class="toolbar"><input type="search" id="aq" placeholder="Filter cards"></div>
+      <section class="fsets" id="allcards"></section>
+    </div>
+    <div id="cards-missing" hidden>
       <div class="toolbar"><input type="search" id="mq" placeholder="Filter cards"><button type="button" class="btn" id="maddall" disabled>Add all shown</button></div>
       <div class="mconfirm" id="mconfirm" hidden><p id="mask"></p>
         <div class="row"><button type="button" class="btn" id="mcancel">Cancel</button><span class="grow"></span><button type="button" class="btn primary" id="mgo">Add</button></div></div>
       <div class="msgline lead" id="mmsg"></div>
       <section class="fsets" id="missingcards"></section>
-    </div>
-  </div>
-  <div id="view-cards" hidden>
-    <nav class="subtabs" id="cardtabs"><a href="#cards" data-sub="all">All</a><a href="#cards/added" data-sub="added">Manually added<span class="dot" id="sdirtydot" hidden></span></a></nav>
-    <div id="cards-all">
-      <div class="toolbar"><input type="search" id="aq" placeholder="Filter cards"></div>
-      <section class="fsets" id="allcards"></section>
     </div>
     <div id="cards-added" hidden>
       <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or

@@ -20,7 +20,7 @@ function load(state) {
 }
 function refreshLists() {   // the read-only list showing, if any
   if (view() === "sets" && setsSub() === "found") loadFound();
-  if (view() === "sets" && setsSub() === "missing") loadMissing();
+  if (view() === "cards" && cardsSub() === "missing") loadMissing();
   if (view() === "cards" && cardsSub() === "all") loadAll();
 }
 
@@ -220,22 +220,22 @@ $("save").onclick = async () => {
 };
 
 /* ---------- views ---------- */
-/* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added;
-   #sets/missing: Missing),
-   Cards (#cards: All; #cards/added: Manually added), Add cards (#add, #add/history) and a batch's Review screen (#batch/…).
-   Anything else is Sets, Automatically discovered. Older addresses still land: #found, #singles (OLD_HASH). */
-const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added" };
+/* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added),
+   Cards (#cards: All; #cards/missing: Missing; #cards/added: Manually added), Add cards (#add, #add/history) and a
+   batch's Review screen (#batch/…). Anything else is Sets, Automatically discovered. Older addresses still land:
+   #found, #singles, #sets/missing (OLD_HASH). */
+const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added", "#sets/missing": "#cards/missing" };
 const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
   : location.hash === "#cards" || location.hash.startsWith("#cards/") || location.hash === "#singles" ? "cards" : "sets");
-const setsSub = () => (location.hash === "#sets/added" ? "added" : location.hash === "#sets/missing" ? "missing" : "found");
-const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : "all");
+const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
+const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : location.hash === "#cards/missing" ? "missing" : "all");
 function showView() {
   if (OLD_HASH[location.hash]) { history.replaceState(history.state, "", OLD_HASH[location.hash]); shownHash = location.hash; }
   const v = view(), ssub = setsSub(), csub = cardsSub();
   $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-cards").hidden = v !== "cards";
-  $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added"; $("sets-missing").hidden = ssub !== "missing";
+  $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added";
   document.querySelectorAll("#settabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === ssub));
-  $("cards-all").hidden = csub !== "all"; $("cards-added").hidden = csub !== "added";
+  $("cards-all").hidden = csub !== "all"; $("cards-missing").hidden = csub !== "missing"; $("cards-added").hidden = csub !== "added";
   document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === csub));
   $("view-batch").hidden = $("bbar").hidden = v !== "batch";
   document.querySelector("main").classList.toggle("wide", v === "batch");
@@ -245,7 +245,7 @@ function showView() {
   if (v === "cards" && csub === "added") loadCards();
   if (v === "cards" && csub === "all") loadAll();
   if (v === "sets" && ssub === "found") loadFound();
-  if (v === "sets" && ssub === "missing") loadMissing();
+  if (v === "cards" && csub === "missing") loadMissing();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
   if (S) dirty();
@@ -722,7 +722,7 @@ async function loadMissing() {
   const el = $("missingcards"), line = (text, cls = "") => `<h2>Missing cards</h2><div class="fset"><div class="pack"><span class="ev ${cls}">${text}</span></div></div>`;
   if (!el.innerHTML) el.innerHTML = line("Loading…");
   const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
-  if (view() !== "sets" || setsSub() !== "missing") return;
+  if (view() !== "cards" || cardsSub() !== "missing") return;
   MISSING = []; adding = null; closeAsk();
   if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); return missingShown(); }
   MISSING = r.sets.flatMap((s, i) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name, order: i })));   // release order, then card A–Z
