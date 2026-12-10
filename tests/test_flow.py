@@ -66,8 +66,11 @@ class BatchFlowTest(unittest.TestCase):
         self.assertEqual(st["reads"], {"low": 1, "medium": 1, "xhigh": 1})
         want = {"Hedge Fund": 1, "Ice Wall": 1, "Enigma": 1, "Wotan": 1}  # "Wotn" matched as Wotan, a corp card
         self.assertEqual(self.counts(), {t: 2 for t in want})  # the first import took the 2 per pocket set before it
-        listed = {b["name"]: b for b in self.srv.ok("GET", "/api/batches")["batches"]}
+        j = self.srv.ok("GET", "/api/batches")
+        listed = {b["name"]: b for b in j["batches"]}
         self.assertEqual((listed[NAME]["pocket_cards"], listed[NAME]["cards"]), (2, 8))
+        self.assertEqual((listed[NAME]["unchecked"], listed[NAME]["unchecked_cards"]), (0, 0))  # every pocket settled
+        self.assertEqual((j["unchecked"], j["unchecked_cards"], j["unchecked_batches"]), (0, 0, 0))
         j = self.srv.ok("POST", B + "/pocket-cards", {"cards": 1})  # back to one: the counts as read
         self.assertEqual((j["was"], j["rebuilt"], j["corrections_to_review"]), (2, True, []))
         self.assertEqual(self.counts(), want)

@@ -19,7 +19,9 @@ MAX_FILES = 3000
 
 def batch_rows(con):
     """slug -> a batch's row, with cards (the copies its pockets hold: db.batch_copies; corrections not counted),
-    titles, and what its Review button counts."""
+    titles, what its Review button counts, and its unchecked cards: pockets the reading couldn't settle (review, not
+    fixed), not in the collection until checked, and the cards they'd hold at the batch's cards per pocket (such a
+    pocket has no number of its own)."""
     out = {r["slug"]: {**r, "cards": 0, "titles": 0} for r in db.rows(con, "SELECT * FROM batches")}
     for r in db.batch_copies(con):
         out[r["batch"]]["cards"] += r["copies"]
@@ -34,7 +36,16 @@ def batch_rows(con):
             out[r["batch"]]["fix_checks"] = r["n"]
     for r in out.values():   # what the batch's Review button counts: pockets the app wasn't sure of, fixes to recheck
         r["to_check"] = (r.get("review") or 0) + (r.get("flagged") or 0) + (r.get("fix_checks") or 0)
+        r["unchecked"] = r.get("review") or 0
+        r["unchecked_cards"] = r["unchecked"] * r["pocket_cards"]
     return out
+
+
+def unchecked_total(listed):
+    """Across the batches listed (batches()): the unchecked pockets, the cards they'd hold, and the batches with any."""
+    return {"unchecked": sum(b["unchecked"] for b in listed),
+            "unchecked_cards": sum(b["unchecked_cards"] for b in listed),
+            "unchecked_batches": sum(1 for b in listed if b["unchecked"])}
 
 
 def batches():
@@ -52,7 +63,8 @@ def batches():
                     "added": time.strftime("%Y-%m-%d", time.localtime(d.stat().st_mtime)),
                     "processed": bool(r and r["imported_at"]), "running": d.name in BUSY,
                     "review": (r or {}).get("review"), "fixed": (r or {}).get("fixed"),
-                    "to_check": (r or {}).get("to_check", 0)})
+                    "to_check": (r or {}).get("to_check", 0), "unchecked": (r or {}).get("unchecked", 0),
+                    "unchecked_cards": (r or {}).get("unchecked_cards", 0)})
     # batches whose photos were deleted but whose cards were kept
     for r in known.values():
         if r["imported_at"]:
@@ -60,7 +72,8 @@ def batches():
                         "hints": json.loads(r["hints"] or "{}"), "pocket_cards": r["pocket_cards"],
                         "cards": r["cards"], "titles": r["titles"], "added": r["photos_removed"] or "",
                         "processed": True, "running": r["name"] in BUSY, "review": r.get("review"), "fixed": r.get("fixed"),
-                        "to_check": r.get("to_check", 0)})
+                        "to_check": r.get("to_check", 0), "unchecked": r["unchecked"],
+                        "unchecked_cards": r["unchecked_cards"]})
     return out
 
 

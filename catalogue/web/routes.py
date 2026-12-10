@@ -223,7 +223,9 @@ def test_read(req):
 
 @route("GET", "/api/batches")
 def batch_list(req):
-    return {"batches": batches.batches(), "running": batches.running_batch(), "form": ai.hint_form()}
+    listed = batches.batches()
+    return {"batches": listed, **batches.unchecked_total(listed), "running": batches.running_batch(),
+            "form": ai.hint_form()}
 
 
 @route("POST", "/api/batches/upload")
