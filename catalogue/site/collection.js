@@ -374,7 +374,7 @@ function setList() {
   if (SETPICK.size || !S) return;   // pack names, and each cycle as a whole
   const cycles = new Map();
   for (const p of PACKS()) { SETPICK.set(p.name, [p.code]); cycles.set(p.cycle_name, [...(cycles.get(p.cycle_name) || []), p.code]); }
-  for (const [n, codes] of cycles) if (codes.length > 1) SETPICK.set(`${n} (whole cycle, ${codes.length} packs)`, codes);
+  for (const [n, codes] of cycles) if (codes.length > 1) SETPICK.set(`${n} (whole cycle, ${codes.length} sets)`, codes);
   $("setlist").innerHTML = [...SETPICK.keys()].map((k) => `<option value="${esc(k)}"></option>`).join("");
 }
 const packName = (c) => (PACKS().find((p) => p.code === c) || { name: c }).name;
@@ -876,7 +876,7 @@ function printingOptions(title, chosen) {
     `<option value="${p.code}"${p.code === chosen ? " selected" : ""}>${esc(p.pack)} · #${p.number} · ${p.year}</option>`).join("");
 }
 let pTodo = false, PF = null;   // the to-check list is open (in the same pop-over); the pocket form as saved
-function pformNow() {   // the pocket form as it is: Card, Printing, Note and the cards chosen (null: the batch's)
+function pformNow() {   // the pocket form as it is: Card, Set, Note and the cards chosen (null: the batch's)
   const on = $("pp-cards") && $("pp-cards").querySelector(".on");
   return { title: $("pp-title").value.trim(), printing: $("pp-print").value, note: $("pp-note").value.trim(), cards: on ? +on.dataset.pcards || null : null };
 }
@@ -918,7 +918,7 @@ function renderPanel() {
     ${fix ? `<p class="hint fixnote">You've also changed the count of ${esc(title)} by ${fix.change > 0 ? "+" : ""}${fix.change} on the Cards tab. That's added on top of the photos.</p>` : ""}
     <div class="pform">
       <label for="pp-title">Card</label><input id="pp-title" list="alltitles" value="${esc(title)}" placeholder="No card: an empty sleeve" autocomplete="off">
-      <label for="pp-print">Printing</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
+      <label for="pp-print">Set</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
       <label for="pp-note">Note (optional)</label><input id="pp-note" maxlength="200" value="${esc(k.note || "")}" placeholder="e.g. two copies in this sleeve">
       ${k.counted ? `${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg" id="pp-cards">${[null, 1, 2, 3, 4].map((n) =>
         `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
