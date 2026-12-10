@@ -153,6 +153,17 @@ def connect(path=None):
     return con
 
 
+def read_only(path=None):
+    """A connection that can only read the database (paths.DB unless given): for reports run by hand on a live or
+    copied collection. Nothing is created or brought up to date; a missing file is an error."""
+    path = Path(path or DB)
+    if not path.is_file():
+        raise FileNotFoundError(f"no database at {path}")
+    con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def upgrade(con):
     """Bring a database made by an older version up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds new tables;
     new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong."""
