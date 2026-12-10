@@ -104,6 +104,18 @@ class ServerTest(unittest.TestCase):
             status, _, j = self.srv.post(B + "/pockets", body)
             self.assertEqual((status, j["error"]), (400, error))
 
+    def test_sets_recognised_from_the_photos(self):
+        write_reading("photo-sets", {"P1": {"r1c1": "Wotan", "r1c2": "Wyrm", "r1c3": ""}},
+                      runs=self.srv.env["NETDECKER_RUNS"])
+        subprocess.run([sys.executable, "-I", str(support.CAT / "db.py"), "import-batch", "photo-sets"], env=self.srv.env,
+                       check=True, capture_output=True)
+        logged = self.srv.ok("GET", "/api/changes")["changes"]
+        j = self.srv.ok("GET", "/api/sets/recognised")
+        self.assertEqual(sorted(j), ["batch", "copies", "pockets", "rules", "sets", "settled", "singles", "unsettled"])
+        self.assertEqual({(x["title"], x["pack"]) for x in j["singles"] if x["title"] in ("Wotan", "Wyrm")},
+                         {("Wotan", "st"), ("Wyrm", "core")})  # one title of a pack: a single
+        self.assertEqual(self.srv.ok("GET", "/api/changes")["changes"], logged)  # reads only
+
     # limits
     def test_a_big_body_is_refused_unread(self):
         with socket.create_connection(("127.0.0.1", self.srv.port), timeout=10) as s:

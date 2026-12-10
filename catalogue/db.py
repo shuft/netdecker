@@ -153,13 +153,57 @@ def connect(path=None):
     return con
 
 
+def read_only(path=None):
+    """A connection that can only read the database (paths.DB unless given): for reports run by hand on a live or
+    copied collection. Nothing is created or brought up to date: a database at another schema version is refused
+    (RuntimeError), and a missing file is an error. A copy or snapshot in a folder it can't write to (no -shm file to
+    make) is opened immutable."""
+    path = Path(path or DB)
+    if not path.is_file():
+        raise FileNotFoundError(f"no database at {path}")
+    uri = f"{path.resolve().as_uri()}?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=15)
+    try:
+        version = schema_version(con)
+    except sqlite3.OperationalError as e:
+        code = getattr(e, "sqlite_errorcode", 0)
+        if not (code & 0xFF == 14 or code == 1544):  # SQLITE_CANTOPEN, SQLITE_READONLY_DIRECTORY
+            raise
+        con.close()
+        con = sqlite3.connect(uri + "&immutable=1", uri=True, timeout=15)
+        version = schema_version(con)
+    if version != SCHEMA_VERSION:
+        con.close()
+        raise RuntimeError(newer_schema(version) if version > SCHEMA_VERSION else
+                           f"the database is from an older Netdecker (schema {version}; this code knows "
+                           f"{SCHEMA_VERSION}): open it with this version's app (or run db.py create on it) to bring "
+                           f"it up to date, then read it")
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def schema_version(con):
+    """The database's schema version (meta.schema_version); 0 without one."""
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return 0
+    return int(row[0]) if row else 0
+
+
+def newer_schema(version):
+    return (f"the database is from a newer Netdecker (schema {version}; this code knows {SCHEMA_VERSION}): update the "
+            f"code, or restore a backup made by this version")
+
+
 def upgrade(con):
     """Bring a database made by an older version up to SCHEMA_VERSION (CREATE TABLE IF NOT EXISTS adds new tables;
     new columns need ALTER TABLE). A database from a newer version is refused: this code would get it wrong."""
     row = con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     if row and int(row["value"]) > SCHEMA_VERSION:
-        raise RuntimeError(f"the database is from a newer Netdecker (schema {row['value']}; this code knows "
-                           f"{SCHEMA_VERSION}): update the code, or restore a backup made by this version")
+        raise RuntimeError(newer_schema(row["value"]))
     for table, column, ddl in (("batches", "hints", "hints TEXT NOT NULL DEFAULT '{}'"),
                                ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
                                ("batches", "pocket_cards",

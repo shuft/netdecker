@@ -142,6 +142,15 @@ def rebuild(req):
         return {"ok": True, "log": collection.rebuild(force=True), "state": collection.state()}
 
 
+@route("GET", "/api/sets/recognised")
+def recognised(req):
+    """The sets the photos show, from the photos alone (not the sets owned): each with its number of boxes and its
+    missing cards, the singles no set explains, and the pockets whose printing isn't known (suggest_sets.recognise).
+    Reads only."""
+    with reading() as con:
+        return suggest_sets.recognise(con)
+
+
 @route("GET", "/api/printings")
 def printings(req):
     t = req.query("title")
