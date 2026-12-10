@@ -679,33 +679,38 @@ function renderSingles() {
   const el = $("mysingles");
   if (!CARDLIST || !CARDLIST.length) { el.innerHTML = `<h2>Manually added cards</h2><div class="fset"><div class="pack"><span class="ev">Loading cards…</span></div></div>`; return; }
   const rows = [...sdraft].sort((a, b) => a.title.localeCompare(b.title) || setOrder(a.set) - setOrder(b.set));
-  el.innerHTML = `<h2>${singlesHead()}</h2>` + (rows.length
-    ? `<div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Set")}${sortHead("Copies", false, true)}</tr></thead>
-      <tbody>${rows.map(singleRow).join("")}</tbody></table></div>`
-    : `<div class="fset"><div class="pack"><span class="ev">None yet. Find a card below, or add from <a href="#cards/missing">Missing</a>.</span></div></div>`);
+  el.innerHTML = rows.length
+    ? `<h2>${singlesHead()}<span class="n match"></span></h2>
+      <div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Set")}${sortHead("Copies", false, true)}</tr></thead>
+      <tbody>${rows.map(singleRow).join("")}</tbody></table><p class="nomatch" hidden></p></div>`
+    : `<h2>${singlesHead()}</h2><div class="fset"><div class="pack"><span class="ev">None yet. Find a card above, or add from <a href="#cards/missing">Missing</a>.</span></div></div>`;
   for (const tr of el.querySelectorAll("tbody tr")) showSrow(tr, sdraft.find((r) => r.id === +tr.dataset.id));
-  renderSearch();
+  searchSingles();
 }
-function renderSearch() {   // cards matching the search, each with Add
-  const q = $("sq").value.trim().toLowerCase();
+function searchSingles() {   // the box filters the rows (the heading's counts stay the whole list's), and lists other cards that match, each with Add
+  const el = $("mysingles"), q = $("sq").value.trim().toLowerCase();
+  filterTable($("sq"), el);
+  const none = el.querySelector(".nomatch");
+  if (none && !none.hidden) none.textContent = `No manually added card matches “${$("sq").value.trim()}”.`;
   $("sresults").hidden = !q;
   if (!q || !CARDLIST || !CARDLIST.length) return;
-  const hits = CARDLIST.filter((c) => c.title.toLowerCase().includes(q))
+  const listed = new Set(sdraft.map((r) => r.title));
+  const hits = CARDLIST.filter((c) => !listed.has(c.title) && c.title.toLowerCase().includes(q))
     .sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || a.title.localeCompare(b.title));
   $("sresults").innerHTML = `<h2>Matches <span class="n">${hits.length > 30 ? `first 30 of ${hits.length}` : hits.length}</span></h2>` +
     (hits.length ? hits.slice(0, 30).map((c) => `<div class="pack" data-t="${esc(c.title)}"><span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(c.title)}</span>
       <span class="ev">${esc([c.side, c.type, c.pack].filter(Boolean).join(" · "))}</span></span><span></span>
       <span class="act"><button type="button" class="btn" data-addcard>Add</button></span></div>`).join("")
-      : `<div class="pack"><span class="ev">No card matches “${esc(q)}”.</span></div>`);
+      : `<div class="pack"><span class="ev">No other card matches “${esc(q)}”.</span></div>`);
 }
-$("sq").oninput = renderSearch;
+$("sq").oninput = searchSingles;
 const srowOf = (tr) => sdraft.find((r) => r.id === +tr.dataset.id);
 const focusSet = (r) => { const tr = $("mysingles").querySelector(`tr[data-id="${r.id}"]`); if (tr) tr.querySelector("select").focus(); };
 $("cards-added").addEventListener("click", (e) => {
   const sb = e.target.closest("button[data-sort]");
   if (sb) return sortBy(sb.parentElement);
   const add = e.target.closest("button[data-addcard]");
-  if (add) {   // a card from the search: one more copy on its row with no set yet, else a new one; then pick its set
+  if (add) {   // a card from the search, not in the list: a new row with no set yet; then pick its set
     const t = add.closest(".pack").dataset.t;
     let r = sdraft.find((x) => x.title === t && !x.set);
     if (r) r.copies = Math.min(9, r.copies + 1); else sdraft.push(r = { id: ++SID, title: t, set: "", copies: 1 });
@@ -715,7 +720,7 @@ $("cards-added").addEventListener("click", (e) => {
   const b = e.target.closest(".step button"); if (!b) return;
   const tr = b.closest("tr"), r = srowOf(tr);
   r.copies = Math.max(-9, Math.min(9, r.copies + +b.dataset.d));
-  showSrow(tr, r); $("mysingles").querySelector("h2").innerHTML = singlesHead(); dirty();
+  showSrow(tr, r); $("mysingles").querySelector("h2 > span").outerHTML = singlesHead(); dirty();
 });
 $("cards-added").addEventListener("change", (e) => {
   const sel = e.target.closest("select[data-sset]"); if (!sel) return;
