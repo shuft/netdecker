@@ -210,19 +210,20 @@ $("save").onclick = async () => {
 };
 
 /* ---------- views ---------- */
-/* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added),
+/* The views and their sub-tabs, by address: Sets (#sets: Automatically discovered; #sets/added: Manually added;
+   #sets/missing: Missing),
    Cards (#cards: All; #cards/added: Manually added), Add cards (#add, #add/history) and a batch's Review screen (#batch/…).
    Anything else is Sets, Automatically discovered. Older addresses still land: #found, #singles (OLD_HASH). */
 const OLD_HASH = { "#found": "#sets", "#singles": "#cards/added" };
 const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash.startsWith("#batch/") ? "batch"
   : location.hash === "#cards" || location.hash.startsWith("#cards/") || location.hash === "#singles" ? "cards" : "sets");
-const setsSub = () => (location.hash === "#sets/added" ? "added" : "found");
+const setsSub = () => (location.hash === "#sets/added" ? "added" : location.hash === "#sets/missing" ? "missing" : "found");
 const cardsSub = () => (location.hash === "#cards/added" || location.hash === "#singles" ? "added" : "all");
 function showView() {
   if (OLD_HASH[location.hash]) { history.replaceState(history.state, "", OLD_HASH[location.hash]); shownHash = location.hash; }
   const v = view(), ssub = setsSub(), csub = cardsSub();
   $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-cards").hidden = v !== "cards";
-  $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added";
+  $("sets-found").hidden = ssub !== "found"; $("sets-added").hidden = ssub !== "added"; $("sets-missing").hidden = ssub !== "missing";
   document.querySelectorAll("#settabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === ssub));
   $("cards-all").hidden = csub !== "all"; $("cards-added").hidden = csub !== "added";
   document.querySelectorAll("#cardtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === csub));
@@ -234,6 +235,7 @@ function showView() {
   if (v === "cards" && csub === "added") loadCards();
   if (v === "cards" && csub === "all") loadAll();
   if (v === "sets" && ssub === "found") loadFound();
+  if (v === "sets" && ssub === "missing") loadMissing();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
   if (S) dirty();
@@ -670,12 +672,12 @@ async function loadAll() {
   if (view() !== "cards" || cardsSub() !== "all") return;
   if (r.error) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load your cards: ${esc(r.error)}</span></div></div>`; return; }
   if (!r.owned.length) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev">No cards yet.</span></div></div>`; return; }
-  el.innerHTML = `<h2><span>${nCards(r.titles)}, ${nCopies(r.cards)}</span><span class="n" id="amatch"></span></h2>
+  el.innerHTML = `<h2><span>${nCards(r.titles)}, ${nCopies(r.cards)}</span><span class="n match"></span></h2>
     <div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Copies", false, true)}${sortHead("From")}</tr></thead>
     <tbody>${r.owned.map((c) => `<tr><td><span class="dotf" data-f="${esc(c.faction)}"></span>${esc(c.title)}</td>
       <td class="num" data-v="${c.copies}">${c.copies}</td><td>${esc(fromText(c.from))}</td></tr>`).join("")}</tbody></table>
-    <p class="nomatch" id="anone" hidden></p></div>`;
-  filterAll();
+    <p class="nomatch" hidden></p></div>`;
+  filterTable($("aq"), el);
 }
 function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added ×1": the copies only when there's more than one source;
   // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; copies taken off: "−1 manually removed"
@@ -683,16 +685,39 @@ function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added �
   return from.map((f) => f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
     : f.added ? `manually added${x(f.added)}` : `−${-f.removed} manually removed`).join(" · ");
 }
-function filterAll() {   // the filter box: titles containing what's typed
-  const q = $("aq").value.trim().toLowerCase(), rows = [...$("allcards").querySelectorAll("tbody tr")];
+/* A filter box over a section's table: rows whose first cols cells contain what's typed; the matches in the heading
+   (.match), and a line when none do (.nomatch). */
+function filterTable(box, sec, cols = 1) {
+  const q = box.value.trim().toLowerCase(), rows = [...sec.querySelectorAll("tbody tr")];
   let n = 0;
-  for (const r of rows) { const hit = !q || r.cells[0].textContent.toLowerCase().includes(q); r.hidden = !hit; n += hit; }
-  if (!$("amatch")) return;
-  $("amatch").textContent = q && n ? `${n.toLocaleString()} match${n === 1 ? "" : "es"}` : "";
-  $("anone").hidden = !q || !!n; $("anone").textContent = `No card matches “${$("aq").value.trim()}”.`;
+  for (const r of rows) { const hit = !q || [...r.cells].slice(0, cols).some((c) => c.textContent.toLowerCase().includes(q)); r.hidden = !hit; n += hit; }
+  const match = sec.querySelector(".match"), none = sec.querySelector(".nomatch");
+  if (!match) return;
+  match.textContent = q && n ? `${n.toLocaleString()} match${n === 1 ? "" : "es"}` : "";
+  none.hidden = !q || !!n; none.textContent = `No card matches “${box.value.trim()}”.`;
 }
-$("aq").oninput = filterAll;
-$("allcards").addEventListener("click", (e) => { const sb = e.target.closest("button[data-sort]"); if (sb) sortBy(sb.parentElement); });
+$("aq").oninput = () => filterTable($("aq"), $("allcards"));
+$("mq").oninput = () => filterTable($("mq"), $("missingcards"), 2);   // by card or set
+for (const id of ["allcards", "missingcards"])
+  $(id).addEventListener("click", (e) => { const sb = e.target.closest("button[data-sort]"); if (sb) sortBy(sb.parentElement); });
+
+/* ---------- missing cards: every automatically discovered set's missing cards (api/sets/recognised), read only ---------- */
+async function loadMissing() {
+  const el = $("missingcards"), line = (text, cls = "") => `<h2>Missing cards</h2><div class="fset"><div class="pack"><span class="ev ${cls}">${text}</span></div></div>`;
+  if (!el.innerHTML) el.innerHTML = line("Loading…");
+  const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
+  if (view() !== "sets" || setsSub() !== "missing") return;
+  if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); return; }
+  const rows = r.sets.flatMap((s, i) => s.missing.map((m) => ({ ...m, set: s.name, order: i })));   // release order, then card A–Z
+  if (!rows.length) { el.innerHTML = line(r.sets.length ? "Nothing missing." : "No sets discovered in your photos yet."); return; }
+  const cards = new Set(rows.map((m) => m.title)).size, copies = rows.reduce((n, m) => n + m.copies, 0);
+  el.innerHTML = `<h2><span>${nCards(cards)}, ${nCopies(copies)} missing</span><span class="n match"></span></h2>
+    <div class="missw"><table class="miss"><thead><tr>${sortHead("Card")}${sortHead("Set", true)}${sortHead("Missing", false, true)}</tr></thead>
+    <tbody>${rows.map((m) => `<tr><td><span class="dotf" data-f="${esc(m.faction || "")}"></span>${esc(m.title)}</td>
+      <td data-v="${String(m.order).padStart(4, "0")}">${esc(m.set)}</td><td class="num" data-v="${m.copies}">${m.copies}</td></tr>`).join("")}</tbody></table>
+    <p class="nomatch" hidden></p></div>`;
+  filterTable($("mq"), el, 2);
+}
 
 /* ---------- sets in your photos: the sets worked out from the counted cards (api/sets/recognised), read only ---------- */
 async function loadFound() {

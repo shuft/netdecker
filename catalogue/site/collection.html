@@ -124,7 +124,7 @@
     </div>
   </div>
   <div id="view-sets">
-    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a></nav>
+    <nav class="subtabs" id="settabs"><a href="#sets" data-sub="found">Automatically discovered</a><a href="#sets/added" data-sub="added">Manually added<span class="dot" id="dirtydot" hidden></span></a><a href="#sets/missing" data-sub="missing">Missing</a></nav>
     <div id="sets-found">
       <section class="fsets" id="fsets"></section>
       <div popover id="tip_found" class="tipbox">The sets are worked out from the cards in your photos, and a set's missing
@@ -136,6 +136,10 @@
       <label><input type="checkbox" id="ownedOnly"> Owned only</label>
     </div>
     <div id="sets"></div>
+    </div>
+    <div id="sets-missing" hidden>
+      <div class="toolbar"><input type="search" id="mq" placeholder="Filter cards"></div>
+      <section class="fsets" id="missingcards"></section>
     </div>
   </div>
   <div id="view-cards" hidden>

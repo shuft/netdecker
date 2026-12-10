@@ -59,6 +59,7 @@ class RecogniseTest(unittest.TestCase):
                          {"Corroder": (2, 2, 0), "Gabriel Santiago: Consummate Professional": (1, 1, 0),
                           "Sure Gamble": (3, 3, 0), "Jinteki: Personal Evolution": (1, 1, 0), "Enigma": (3, 3, 0)})
         self.assertEqual((core["copies_full"], core["copies_seen"], core["missing_copies"]), (24, 14, 10))
+        self.assertEqual({m["title"]: m["faction"] for m in core["missing"]}["Corroder"], "anarch")  # for the Missing list
         self.assertEqual(self.singles(r), {("Wyrm", "core", True): 1})
 
     def test_two_boxes_from_own_pocket_numbers_and_the_cards_behind_the_front_one(self):

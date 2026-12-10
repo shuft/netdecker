@@ -125,7 +125,7 @@ def recognise(con, batch=None):
       sets       [{code, name, cycle, cycle_name, date, count (boxes), box_ratio (the median of seen / one box), titles
                  (the pack's), titles_seen, settled_titles, unique_titles (seen, printed only in this pack),
                  copies_full (what count boxes hold), copies_seen (of those), missing_copies,
-                 missing: [{title, copies, holds, seen}]}], in release order
+                 missing: [{title, copies, holds, seen, faction}]}], in release order
       singles    [{title, copies, pack, pack_name, beyond_set}]: copies no recognised set explains. pack: their
                  printing's, None when it isn't known; beyond_set: more than a recognised set's boxes hold
       unsettled  [{batch, name, photo, pos, title, copies, counted_in, printed_in}]: pockets whose printing isn't
@@ -193,7 +193,8 @@ def recognise(con, batch=None):
             holds, got = q * n, seen.get(t, 0)
             held += min(got, holds)
             if got < holds:
-                missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got})
+                missing.append({"title": t, "copies": holds - got, "holds": holds, "seen": got,
+                                "faction": nrdb.latest()[t]["faction_code"]})
         pk = packs.get(p, {})
         cy = cycles.get(pk.get("cycle_code"), {})
         sets.append({
