@@ -30,7 +30,8 @@ In the database (the state you own):
                fix, fewer) of that title, or when its cards per pocket or one of that title's pockets' cards changed
                (a positive fix), so the fix may count them twice; cleared when the fix is changed or kept
   singles      copies manually added (random buys) or manually removed (lost, traded), per card and set (code: the
-               set they came in; '' when not known). Each row -9 to 9, not 0; a card's copies are the sum of its rows
+               set they came in; '' when not known). Each row -99 to 99, not 0; a card's copies are the sum of its rows,
+               never below 0
   set_checks   per owned product and title, checked by hand: how many of its copies you have (fewer = missing)
   assembled    decks you've built from your cards (their cards are in use)
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults)
@@ -89,7 +90,7 @@ CREATE TABLE IF NOT EXISTS corrections (
 CREATE TABLE IF NOT EXISTS singles (
   title TEXT NOT NULL,
   code TEXT NOT NULL DEFAULT '',
-  copies INTEGER NOT NULL CHECK (copies BETWEEN -9 AND 9 AND copies != 0),
+  copies INTEGER NOT NULL CHECK (copies BETWEEN -99 AND 99 AND copies != 0),
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (title, code));

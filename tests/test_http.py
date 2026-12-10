@@ -124,14 +124,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.srv.ok("GET", "/api/changes?limit=1")["changes"][0]["action"], "missing-add")
         for body, error in (({"cards": [{"title": "Hedge Fund", "set": "st", "copies": 1}]},
                              "Hedge Fund doesn't come in that set"),
-                            ({"cards": [{"title": "Wyrm", "set": "core", "copies": 8}]},
-                             "Wyrm in Core Set: 9 manually added copies at most")):
+                            ({"cards": [{"title": "Wyrm", "set": "core", "copies": 98}]},
+                             "Wyrm in Core Set: 99 manually added copies at most")):
             status, _, j = self.srv.post("/api/missing/add", body)
             self.assertEqual((status, j["error"]), (400, error))
 
     def test_saving_manually_added_cards_with_their_sets(self):
         cards = {c["title"]: c for c in self.srv.ok("GET", "/api/cards")["cards"]}
-        self.assertEqual(cards["Enigma"]["sets"], ["core", "core2", "sc19", "su21"])
+        self.assertEqual((cards["Enigma"]["sets"], cards["Gabriel Santiago: Consummate Professional"]["base"]),
+                         (["core", "core2", "sc19", "su21"], 0))
         kept = [{k: r[k] for k in ("title", "set", "copies")} for r in self.srv.ok("GET", "/api/state")["adjustments"]
                 if r["title"] != "Snare!"]  # the whole list is sent: the rows other tests made stay
         rows = kept + [{"title": "Snare!", "set": "", "copies": -1}, {"title": "Snare!", "set": "core2", "copies": 2}]
@@ -139,7 +140,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([(r["title"], r["set"], r["copies"]) for r in j["state"]["adjustments"] if r["title"] == "Snare!"],
                          [("Snare!", "", -1), ("Snare!", "core2", 2)])
         for singles, error in (([{"title": "Snare!", "set": "sg", "copies": 1}], "Snare! doesn't come in that set"),
-                               ([{"title": "Snare!", "set": "core2", "copies": 10}], "copies for Snare! must be -9 to 9"),
+                               ([{"title": "Snare!", "set": "core2", "copies": 100}], "copies for Snare! must be -99 to 99"),
+                               (kept + [{"title": "Gabriel Santiago: Consummate Professional", "set": "", "copies": -1}],
+                                "Gabriel Santiago: Consummate Professional: you'd own fewer than 0 copies."),
                                (rows + [{"title": "Snare!", "set": "core2", "copies": 1}], "Snare! is listed twice for one set")):
             status, _, j = self.srv.post("/api/products", {"packs": {}, "prebuilts": {}, "singles": singles})
             self.assertEqual((status, j["error"]), (400, error))

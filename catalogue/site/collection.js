@@ -661,10 +661,14 @@ function singleRow(r) {
     <td><select data-sset aria-label="Set">${opts}</select></td>
     <td class="num"><span class="step"><button type="button" data-d="-1" aria-label="one fewer">−</button><b></b><button type="button" data-d="1" aria-label="one more">+</button></span></td></tr>`;
 }
+const LIMIT = 99;   // copies manually added or removed, per card and set (the server's limit)
+// the copies of a card you'd own with the drafts: its copies before any manually added (base), plus its rows
+const ownedNow = (t) => ((CARD_BY[t] || {}).base || 0) + sdraft.filter((x) => x.title === t).reduce((n, x) => n + x.copies, 0);
 function showSrow(tr, r) {   // a row's copies, its stepper's limits, its sort values and whether it differs from what's saved
   const b = tr.querySelector("b"), [minus, plus] = tr.querySelectorAll(".step button");
   b.textContent = signed(r.copies); b.className = r.copies < 0 ? "neg" : "";
-  minus.disabled = r.copies <= -9; plus.disabled = r.copies >= 9;
+  minus.disabled = r.copies <= -LIMIT || ownedNow(r.title) <= 0;   // never fewer than 0 copies of a card
+  plus.disabled = r.copies >= LIMIT;
   tr.cells[1].dataset.v = r.set ? packName(r.set) : ""; tr.cells[2].dataset.v = r.copies;
   tr.classList.toggle("changed", (stable(ssaved).get(skey(r)) || 0) !== r.copies);
 }
@@ -694,8 +698,7 @@ function searchSingles() {   // the box filters the rows (the heading's counts s
   if (none && !none.hidden) none.textContent = `No manually added card matches “${$("sq").value.trim()}”.`;
   $("sresults").hidden = !q;
   if (!q || !CARDLIST || !CARDLIST.length) return;
-  const listed = new Set(sdraft.map((r) => r.title));
-  const hits = CARDLIST.filter((c) => !listed.has(c.title) && c.title.toLowerCase().includes(q))
+  const hits = CARDLIST.filter((c) => c.title.toLowerCase().includes(q))   // listed ones too: Add gives a card another set
     .sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || a.title.localeCompare(b.title));
   $("sresults").innerHTML = `<h2>Matches <span class="n">${hits.length > 30 ? `first 30 of ${hits.length}` : hits.length}</span></h2>` +
     (hits.length ? hits.slice(0, 30).map((c) => `<div class="pack" data-t="${esc(c.title)}"><span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(c.title)}</span>
@@ -710,17 +713,21 @@ $("cards-added").addEventListener("click", (e) => {
   const sb = e.target.closest("button[data-sort]");
   if (sb) return sortBy(sb.parentElement);
   const add = e.target.closest("button[data-addcard]");
-  if (add) {   // a card from the search, not in the list: a new row with no set yet; then pick its set
+  if (add) {   // a card from the search: one more copy on its row with no set yet, else a new one; then pick its set
     const t = add.closest(".pack").dataset.t;
     let r = sdraft.find((x) => x.title === t && !x.set);
-    if (r) r.copies = Math.min(9, r.copies + 1); else sdraft.push(r = { id: ++SID, title: t, set: "", copies: 1 });
+    if (r) r.copies = Math.min(LIMIT, r.copies + 1); else sdraft.push(r = { id: ++SID, title: t, set: "", copies: 1 });
     $("sq").value = ""; renderSingles(); dirty(); focusSet(r);
     return;
   }
   const b = e.target.closest(".step button"); if (!b) return;
-  const tr = b.closest("tr"), r = srowOf(tr);
-  r.copies = Math.max(-9, Math.min(9, r.copies + +b.dataset.d));
-  showSrow(tr, r); $("mysingles").querySelector("h2 > span").outerHTML = singlesHead(); dirty();
+  const tr = b.closest("tr"), r = srowOf(tr), d = +b.dataset.d;
+  if (d < 0 && ownedNow(r.title) <= 0) return;
+  r.copies = Math.max(-LIMIT, Math.min(LIMIT, r.copies + d));
+  for (const x of $("mysingles").querySelectorAll("tbody tr")) {   // the card's other rows: their − follows its total
+    const xr = srowOf(x); if (xr.title === r.title) showSrow(x, xr);
+  }
+  $("mysingles").querySelector("h2 > span").outerHTML = singlesHead(); dirty();
 });
 $("cards-added").addEventListener("change", (e) => {
   const sel = e.target.closest("select[data-sset]"); if (!sel) return;
@@ -728,9 +735,9 @@ $("cards-added").addEventListener("change", (e) => {
   const other = sdraft.find((x) => x !== r && x.title === r.title && x.set === to);
   if (other) {   // the card already has a row in that set: the two become one
     const n = other.copies + r.copies;
-    if (n < -9 || n > 9) {
+    if (n < -LIMIT || n > LIMIT) {
       sel.value = r.set;
-      dirty(`Can't move: ${r.title} would have ${signed(n).replace("+", "")} copies in ${packName(to)}. Keep it within −9 to 9.`, "err");
+      dirty(`Can't move: ${r.title} would have ${signed(n).replace("+", "")} copies in ${packName(to)}. Keep it within −${LIMIT} to ${LIMIT}.`, "err");
       return;
     }
     other.copies = n; sdraft = sdraft.filter((x) => x !== r);
@@ -803,8 +810,12 @@ function showFmsg() {
   const f = FMSG && fsetOf(FMSG.code);
   if (f) f.firstElementChild.insertAdjacentHTML("afterend", `<div class="msgline fmsg${FMSG.cls ? " " + FMSG.cls : ""}">${esc(FMSG.text)}</div>`);
 }
-function addForm(m) {   // copies: the copies missing, 1 to 9; set: every set the card comes in, starting at the row's
-  return `<span class="addf"><label>Copies <input type="number" min="1" max="9" step="1" value="${Math.min(9, m.copies)}" data-n></label>
+const formMax = (m) => Math.min(LIMIT, m.copies);   // the most the form adds: the copies missing
+// Add all's cards: each with its copies missing, but never more than its row in that set still takes
+const roomIn = (t, code) => LIMIT - (((S && S.adjustments) || []).find((r) => r.title === t && r.set === code) || { copies: 0 }).copies;
+const allOf = (rows) => rows.map((m) => ({ title: m.title, set: m.code, copies: Math.min(m.copies, roomIn(m.title, m.code)) })).filter((c) => c.copies > 0);
+function addForm(m) {   // copies: the copies missing, 1 to that; set: every set the card comes in, starting at the row's
+  return `<span class="addf"><label>Copies <input type="number" min="1" max="${formMax(m)}" step="1" value="${formMax(m)}" data-n></label>
     <label>Set <select data-set>${m.sets.map((c) => `<option value="${esc(c)}"${c === m.code ? " selected" : ""}>${esc(packName(c))}</option>`).join("")}</select></label>
     <button type="button" class="btn primary" data-go>Add</button><button type="button" class="btn" data-cancel>Cancel</button></span>`;
 }
@@ -826,6 +837,7 @@ function openAdd(box, i) {   // one form open at a time
   c.querySelector("[data-n]").select();
 }
 function askAdd(el, cards, code, from) {   // the confirmation (el: its .mconfirm) before adding cards; from: the button that asked
+  if (!cards.length) return;
   closeAdd(); closeAsk(); say(code, "");
   if (schanges().length) return say(code, ADD_WAITS, "err");
   ASK = { el, cards, code, from };
@@ -871,13 +883,13 @@ for (const id of ["cards-missing", "fsets"]) {
     if (a) { if (!ASK) return; if (a.dataset.askcancel !== undefined) return closeAsk(true); return addMissing(ASK.cards, [a], box, ASK.code, []); }
     const all = e.target.closest("button[data-addall]");   // a set's Add all: every card it misses, to that set
     if (all) { const code = all.closest(".fset").dataset.code;
-      return askAdd(all.closest(".missw").querySelector(".mconfirm"), FOUND.filter((m) => m.code === code).map((m) => ({ title: m.title, set: m.code, copies: Math.min(9, m.copies) })), code, all); }
+      return askAdd(all.closest(".missw").querySelector(".mconfirm"), allOf(FOUND.filter((m) => m.code === code)), code, all); }
     const b = e.target.closest("button[data-add], button[data-go], button[data-cancel]"); if (!b) return;
     const tr = b.closest("tr"), i = +tr.dataset.i, m = rowsOf(box)[i], code = codeOf(box, i);
     if (b.dataset.add !== undefined) return openAdd(box, i);
     if (b.dataset.cancel !== undefined) return closeAdd(true);
     const n = +tr.querySelector("[data-n]").value;
-    if (!(Number.isInteger(n) && n >= 1 && n <= 9)) { say(code, "Copies: 1 to 9.", "err"); return; }
+    if (!(Number.isInteger(n) && n >= 1 && n <= formMax(m))) { say(code, `Copies: 1 to ${formMax(m)}.`, "err"); return; }
     const near = (dir) => { let r = tr[dir]; while (r && r.hidden) r = r[dir]; return r; };   // the rows to put focus on after, in turn
     const keys = [tr, near("nextElementSibling"), near("previousElementSibling")].filter(Boolean).map((r) => r.dataset.key);
     addMissing([{ title: m.title, set: tr.querySelector("[data-set]").value, copies: n }], [...tr.querySelectorAll("button")], box, code, keys);
@@ -916,7 +928,7 @@ const shownMissing = () => [...$("missingcards").querySelectorAll("tbody tr")].f
 function missingShown() { $("maddall").disabled = !shownMissing().length; }   // after the list or the filter changes
 function mMsg(text, cls) { $("mmsg").className = "msgline lead" + (cls ? " " + cls : ""); $("mmsg").textContent = text; }
 $("maddall").onclick = () => {
-  const cards = shownMissing().map((m) => ({ title: m.title, set: m.code, copies: Math.min(9, m.copies) }));
+  const cards = allOf(shownMissing());
   if (cards.length) askAdd($("mconfirm"), cards, null, $("maddall"));
 };
 

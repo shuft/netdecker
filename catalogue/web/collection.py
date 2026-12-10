@@ -63,6 +63,9 @@ def write_products(con, body):
     return len(new)
 
 
+LIMIT = 99  # copies manually added (or removed) per card and set: the singles table's CHECK
+
+
 def card_sets():
     """title -> the sets (pack codes) it comes in, from the card data."""
     out = defaultdict(set)
@@ -85,8 +88,8 @@ def single_key(x, sets, need_set=False):
 
 
 def write_singles(con, table):
-    """Copies manually added (negative: manually removed, lost or traded), per card and set, each -9 to 9; 0 drops
-    the row. table: [{title, set, copies}], every row: replaces the singles table; or {title: copies}: the rows with
+    """Copies manually added (negative: manually removed, lost or traded), per card and set, each -99 to 99; 0 drops
+    the row. A card whose rows change can't end up owning fewer than 0 copies. table: [{title, set, copies}], every row: replaces the singles table; or {title: copies}: the rows with
     no set ('', not known) only, the rows with a set kept as they are."""
     sets = card_sets()
     old = {(r["title"], r["code"]): r for r in db.rows(con, "SELECT * FROM singles ORDER BY title, code")}
@@ -104,9 +107,16 @@ def write_singles(con, table):
             raise ValueError(f"{k[0]} is listed twice for one set")
         named.add(k)
         n = int(x.get("copies") or 0)
-        if not -9 <= n <= 9:
-            raise ValueError(f"copies for {k[0]} must be -9 to 9")
+        if not -LIMIT <= n <= LIMIT:
+            raise ValueError(f"copies for {k[0]} must be -{LIMIT} to {LIMIT}")
         want[k] = n
+    base, mine = owned.from_sets_and_binders(con)[0], defaultdict(dict)
+    for (t, code), n in want.items():
+        mine[t][code] = n
+    for t, rows in sorted(mine.items()):  # only the cards whose rows change: one already below 0 can still be saved
+        if {c: n for c, n in rows.items() if n} != {c: r["copies"] for (u, c), r in old.items() if u == t} \
+                and base.get(t, 0) + sum(rows.values()) < 0:
+            raise ValueError(f"{t}: you'd own fewer than 0 copies.")
     new = []
     for (t, code), n in sorted(want.items()):
         if n:
@@ -123,8 +133,8 @@ def write_singles(con, table):
 
 
 def add_missing(con, items):
-    """Cards → Missing: items [{title, set, copies}], copies 1 to 9 added to that card and set's manually added copies
-    (a card and set sent twice: added together); a card's copies there stay 9 at most. Logged as one change. Returns
+    """Cards → Missing: items [{title, set, copies}], copies 1 to 99 added to that card and set's manually added copies
+    (a card and set sent twice: added together); a card's copies there stay 99 at most. Logged as one change. Returns
     (cards, copies) added."""
     if not (isinstance(items, list) and items and all(isinstance(x, dict) for x in items)):
         raise ValueError("send the cards to add: [{title, set, copies}]")
@@ -132,15 +142,15 @@ def add_missing(con, items):
     add = defaultdict(int)
     for x in items:
         k, n = single_key(x, sets, need_set=True), x.get("copies")
-        if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 9):
-            raise ValueError(f"copies for {k[0]} must be 1 to 9")
+        if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= LIMIT):
+            raise ValueError(f"copies for {k[0]} must be 1 to {LIMIT}")
         add[k] += n
     before, after = [], []
     for (t, code), n in sorted(add.items()):
         prev = con.execute("SELECT * FROM singles WHERE title = ? AND code = ?", (t, code)).fetchone()
         total = (prev["copies"] if prev else 0) + n
-        if total > 9:
-            raise ValueError(f"{t} in {names.get(code, code)}: 9 manually added copies at most")
+        if total > LIMIT:
+            raise ValueError(f"{t} in {names.get(code, code)}: {LIMIT} manually added copies at most")
         if prev:
             before.append(dict(prev))
         if total:
@@ -219,12 +229,13 @@ def write_checks(con, table):
 
 def cards_catalogue():
     """Every card title, for Cards → Manually added: latest printing's details, every set it comes in (sets: codes),
-    plus owned copies now."""
+    plus owned copies now, and before any manually added or removed (base)."""
     packs, sets = {p["code"]: p["name"] for p in nrdb.packs()}, card_sets()
     with reading() as con:
-        cp = owned.card_pool(con)
+        coll = owned.collection(con)
+        cp, base = owned.card_pool(con, coll), owned.from_sets_and_binders(con, coll)[0]
     return [{"title": t, "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"],
-             "pack": packs.get(c["pack_code"], c["pack_code"]), "sets": sorted(sets.get(t, ())),
+             "pack": packs.get(c["pack_code"], c["pack_code"]), "sets": sorted(sets.get(t, ())), "base": base.get(t, 0),
              "owned": cp[t]["copies"] if t in cp else 0,
              "sources": cp[t]["sources"] if t in cp else "",
              "parts": cp[t]["parts"] if t in cp else [],

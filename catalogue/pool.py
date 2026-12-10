@@ -105,24 +105,7 @@ def card_pool(con, coll=None):
     dropped."""
     coll = collection(con) if coll is None else coll
     lat = latest()
-    checks = set_checks(con)
-
-    copies, sources, parts, confirmed = defaultdict(int), defaultdict(list), defaultdict(list), defaultdict(int)
-    for code, label, got in product_cards(con):
-        for t, q in got.items():
-            chk = checks.get((code, t))
-            give = min(q, chk["owned"]) if chk else q
-            if give:
-                copies[t] += give
-                sources[t].append(label)
-                parts[t].append(("set", code, give))
-                if chk:
-                    confirmed[t] += give
-    for t, r in coll.items():
-        if t not in copies:
-            copies[t] = r["copies"]
-            sources[t].append("single")
-            parts[t].append(("binder-single", "", r["copies"]))
+    copies, sources, parts, confirmed = from_sets_and_binders(con, coll)
     for r in con.execute("SELECT title, code, copies FROM singles ORDER BY title, code"):
         t, n = r["title"], r["copies"]
         if t not in lat:
@@ -141,6 +124,29 @@ def card_pool(con, coll=None):
                   "seen": s, "confirmed": confirmed[t], "note": "more seen than owned" if s > n else "",
                   "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
     return out
+
+
+def from_sets_and_binders(con, coll=None):
+    """card_pool before the copies manually added or removed: (copies, sources, parts, confirmed), each per title."""
+    coll = collection(con) if coll is None else coll
+    checks = set_checks(con)
+    copies, sources, parts, confirmed = defaultdict(int), defaultdict(list), defaultdict(list), defaultdict(int)
+    for code, label, got in product_cards(con):
+        for t, q in got.items():
+            chk = checks.get((code, t))
+            give = min(q, chk["owned"]) if chk else q
+            if give:
+                copies[t] += give
+                sources[t].append(label)
+                parts[t].append(("set", code, give))
+                if chk:
+                    confirmed[t] += give
+    for t, r in coll.items():
+        if t not in copies:
+            copies[t] = r["copies"]
+            sources[t].append("single")
+            parts[t].append(("binder-single", "", r["copies"]))
+    return copies, sources, parts, confirmed
 
 
 def owned_cards(con):
