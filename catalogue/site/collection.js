@@ -519,7 +519,7 @@ function batchCard(b, running) {
   const sides = ["corp", "runner", ""].map((s) => `<option value="${s}"${s === b.side ? " selected" : ""}>${SIDE_NAMES[s]}</option>`).join("");
   return `<div class="bcard" data-name="${esc(b.name)}">
     <div class="ttl"><b title="${esc(b.name)}">${esc(b.name)}</b>${pill}</div>
-    <div class="meta">${b.cards_only ? `photos removed ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
+    <div class="meta">${b.cards_only ? `photos missing · added ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
       ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${nCopies(b.cards)} read` : ""}</div>
     ${uncheckedLine(b)}
     <div class="meta hsum"><span title="${esc(hintText(b.side, b.hints, true))}">${esc(hintText(b.side, b.hints))}</span>
