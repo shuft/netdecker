@@ -244,7 +244,7 @@ function showView() {
   document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
   if (v === "cards" && csub === "added") loadCards();
   if (v === "cards" && csub === "all") loadAll();
-  if (v === "sets" && ssub === "found") loadFound();
+  if (v === "sets" && ssub === "found") { FMSG = null; loadFound(); }   // a set's result line is for the add just made
   if (v === "cards" && csub === "missing") loadMissing();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
@@ -713,93 +713,161 @@ $("mq").oninput = () => { filterTable($("mq"), $("missingcards"), 2); closeAsk()
 for (const id of ["allcards", "missingcards"])
   $(id).addEventListener("click", (e) => { const sb = e.target.closest("button[data-sort]"); if (sb) sortBy(sb.parentElement); });
 
-/* ---------- missing cards: every automatically discovered set's missing cards (api/sets/recognised). Add on a row
-   opens a small form in it (copies, and any set the card comes in); Add all shown adds every row listed, each to its
-   own set, after a confirmation. Either saves straight away (api/missing/add), then the list is read again. ---------- */
-let MISSING = [], adding = null, ASK = null;   // the rows listed; the row whose form is open (its index); Add all shown's cards
+/* ---------- adding missing cards, on Cards → Missing and in each set's list on Sets → Automatically discovered: Add on
+   a row opens a small form in it (copies, and any set the card comes in); Add all shown, or a set's Add all, adds every
+   row after a confirmation in the page. Either saves straight away (api/missing/add), then the list is read again: its
+   sets stay open, and focus goes to the same row's Add, else the next row's or the one before, else the set's header
+   (Missing: the filter). ---------- */
+let adding = null, ASK = null, AFTER = null;   // the open form {box, i}; the open confirmation {el, cards, code, from}; after an add: {box, keys, code, open}
+let FMSG = null;                               // a discovered set's result line: {code, text, cls}
 const ADD_BUTTON = `<button type="button" class="btn" data-add>Add</button>`;
-async function loadMissing() {
-  const el = $("missingcards"), line = (text, cls = "") => `<h2>Missing cards</h2><div class="fset"><div class="pack"><span class="ev ${cls}">${text}</span></div></div>`;
-  if (!el.innerHTML) el.innerHTML = line("Loading…");
-  const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
-  if (view() !== "cards" || cardsSub() !== "missing") return;
-  MISSING = []; adding = null; closeAsk();
-  if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); return missingShown(); }
-  MISSING = r.sets.flatMap((s, i) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name, order: i })));   // release order, then card A–Z
-  if (!MISSING.length) { el.innerHTML = line(r.sets.length ? "Nothing missing." : "No sets discovered in your photos yet."); return missingShown(); }
-  const cards = new Set(MISSING.map((m) => m.title)).size, copies = MISSING.reduce((n, m) => n + m.copies, 0);
-  el.innerHTML = `<h2><span>${nCards(cards)}, ${nCopies(copies)} missing</span><span class="n match"></span></h2>
-    <div class="missw"><table class="miss"><thead><tr>${sortHead("Card")}${sortHead("Set", true)}${sortHead("Missing", false, true)}<th></th></tr></thead>
-    <tbody>${MISSING.map((m, i) => `<tr data-i="${i}"><td><span class="dotf" data-f="${esc(m.faction || "")}"></span>${esc(m.title)}</td>
-      <td data-v="${String(m.order).padStart(4, "0")}">${esc(m.set)}</td><td class="num" data-v="${m.copies}">${m.copies}</td>
-      <td class="act">${ADD_BUTTON}</td></tr>`).join("")}</tbody></table>
-    <p class="nomatch" hidden></p></div>`;
-  filterTable($("mq"), el, 2);
-  missingShown();
+const rowsOf = (box) => (box.id === "fsets" ? FOUND : MISSING);
+const codeOf = (box, i) => (box.id === "fsets" ? FOUND[i].code : null);   // where its result line goes: the set's, or Missing's (null)
+const rowKey = (m) => `${m.code}/${m.title}`;
+const fsetOf = (code) => [...$("fsets").querySelectorAll(".fset")].find((f) => f.dataset.code === code);
+function say(code, text, cls) {   // the result line: under a discovered set's header (code), or Missing's (null)
+  if (code === null) return mMsg(text, cls);
+  FMSG = text ? { code, text, cls } : null;
+  showFmsg();
 }
-const shownMissing = () => [...$("missingcards").querySelectorAll("tbody tr")].filter((r) => !r.hidden).map((r) => MISSING[+r.dataset.i]);
-function missingShown() { $("maddall").disabled = !shownMissing().length; }   // after the list or the filter changes
-function mMsg(text, cls) { $("mmsg").className = "msgline lead" + (cls ? " " + cls : ""); $("mmsg").textContent = text; }
+function showFmsg() {
+  $("fsets").querySelectorAll(".fmsg").forEach((x) => x.remove());
+  const f = FMSG && fsetOf(FMSG.code);
+  if (f) f.firstElementChild.insertAdjacentHTML("afterend", `<div class="msgline fmsg${FMSG.cls ? " " + FMSG.cls : ""}">${esc(FMSG.text)}</div>`);
+}
 function addForm(m) {   // copies: the copies missing, 1 to 9; set: every set the card comes in, starting at the row's
   return `<span class="addf"><label>Copies <input type="number" min="1" max="9" step="1" value="${Math.min(9, m.copies)}" data-n></label>
     <label>Set <select data-set>${m.sets.map((c) => `<option value="${esc(c)}"${c === m.code ? " selected" : ""}>${esc(packName(c))}</option>`).join("")}</select></label>
     <button type="button" class="btn primary" data-go>Add</button><button type="button" class="btn" data-cancel>Cancel</button></span>`;
 }
-function openAdd(i) {   // one form open at a time; null closes it
-  const cell = (k) => $("missingcards").querySelector(`tr[data-i="${k}"] td.act`);
-  if (adding !== null && cell(adding)) cell(adding).innerHTML = ADD_BUTTON;
-  adding = i;
-  if (i === null) return;
-  closeAsk(); mMsg("");
-  cell(i).innerHTML = addForm(MISSING[i]);
-  cell(i).querySelector("[data-n]").select();
+function closeAdd(refocus) {   // the open form back to its Add button
+  const c = adding && adding.box.querySelector(`tr[data-i="${adding.i}"] td.act`);
+  adding = null;
+  if (!c) return;
+  c.innerHTML = ADD_BUTTON;
+  if (refocus) c.querySelector("button").focus();
 }
-function closeAsk() { ASK = null; $("mconfirm").hidden = true; }
-async function addMissing(cards, buttons) {   // saved straight away; the list is read again, so a row shrinks or goes
+function openAdd(box, i) {   // one form open at a time
+  closeAdd(); closeAsk(); say(codeOf(box, i), "");
+  adding = { box, i };
+  const c = box.querySelector(`tr[data-i="${i}"] td.act`);
+  c.innerHTML = addForm(rowsOf(box)[i]);
+  c.querySelector("[data-n]").select();
+}
+function askAdd(el, cards, code, from) {   // the confirmation (el: its .mconfirm) before adding cards; from: the button that asked
+  closeAdd(); closeAsk(); say(code, "");
+  ASK = { el, cards, code, from };
+  el.querySelector("p").textContent = `Add ${nCopies(cards.reduce((n, c) => n + c.copies, 0))} of ${nCards(new Set(cards.map((c) => c.title)).size)}?`;
+  el.hidden = false;
+  const go = el.querySelector("[data-askgo]"); go.disabled = false; go.focus();
+}
+function closeAsk(refocus) {
+  if (!ASK) return;
+  ASK.el.hidden = true;
+  if (refocus) ASK.from.focus();
+  ASK = null;
+}
+async function addMissing(cards, buttons, box, code, keys) {   // saved straight away; the list is read again, so a row shrinks or goes
   buttons.forEach((b) => { b.disabled = true; });
   const j = await api("api/missing/add", { cards }).catch((err) => ({ error: err.message }));
-  if (j.error) { buttons.forEach((b) => { b.disabled = false; }); mMsg(`Couldn't add: ${j.error}`, "err"); return; }
+  if (j.error) { buttons.forEach((b) => { b.disabled = false; }); say(code, `Couldn't add: ${j.error}`, "err"); return; }
   const one = cards.length === 1 ? cards[0] : null;
-  mMsg(one ? `Manually added ${nCopies(j.copies)} of ${one.title} (${packName(one.set)}).` : `Manually added ${nCopies(j.copies)}.`, "ok");
+  say(code, one ? `Manually added ${nCopies(j.copies)} of ${one.title} (${packName(one.set)}).` : `Manually added ${nCopies(j.copies)}.`, "ok");
+  AFTER = { box: box.id, keys, code, open: [...$("fsets").querySelectorAll('button.pack[aria-expanded="true"]')].map((b) => b.closest(".fset").dataset.code) };
   const keep = { ...draft }, skeep = { ...sdraft };   // unsaved set and singles changes survive
   CARDLIST = null; adding = null; closeAsk();
   load(j.state); Object.assign(draft, keep); Object.assign(sdraft, skeep); render(); renderSingles(); dirty();
 }
-$("missingcards").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-add], button[data-go], button[data-cancel]"); if (!b) return;
-  const tr = b.closest("tr"), i = +tr.dataset.i;
-  if (b.dataset.add !== undefined) return openAdd(i);
-  if (b.dataset.cancel !== undefined) return openAdd(null);
-  const n = +tr.querySelector("[data-n]").value;
-  if (!(Number.isInteger(n) && n >= 1 && n <= 9)) { mMsg("Copies: 1 to 9.", "err"); return; }
-  addMissing([{ title: MISSING[i].title, set: tr.querySelector("[data-set]").value, copies: n }], [...tr.querySelectorAll("button")]);
-});
-$("missingcards").addEventListener("keydown", (e) => {   // in the form: Enter adds, Esc cancels
-  if (!e.target.closest(".addf")) return;
-  if (e.key === "Enter") { e.preventDefault(); e.target.closest(".addf").querySelector("[data-go]").click(); }
-  if (e.key === "Escape") openAdd(null);
-});
-$("maddall").onclick = () => {
-  ASK = shownMissing().map((m) => ({ title: m.title, set: m.code, copies: Math.min(9, m.copies) }));
-  if (!ASK.length) return;
-  openAdd(null); mMsg("");
-  $("mask").textContent = `Add ${nCopies(ASK.reduce((n, c) => n + c.copies, 0))} of ${nCards(new Set(ASK.map((c) => c.title)).size)}?`;
-  $("mconfirm").hidden = false; $("mgo").disabled = false; $("mgo").focus();
-};
-$("mcancel").onclick = closeAsk;
-$("mgo").onclick = () => { if (ASK) addMissing(ASK, [$("mgo")]); };
+function focusAfter(box) {   // after an add, once its list is drawn again
+  if (!AFTER || AFTER.box !== box.id) return;
+  const { keys, code } = AFTER; AFTER = null;
+  const rows = [...box.querySelectorAll("tbody tr")].filter((r) => !r.hidden);
+  const r = keys.map((k) => rows.find((x) => x.dataset.key === k)).find(Boolean);
+  if (r) return r.querySelector("[data-add]").focus();
+  if (code === null) return $("mq").focus();
+  const f = fsetOf(code);
+  if (!f) return;
+  const h = f.querySelector(".pack");
+  if (h.tagName !== "BUTTON") h.tabIndex = -1;   // a set now complete: its line, which doesn't open
+  h.focus();
+}
+const listOf = (el) => (el.id === "fsets" ? el : $("missingcards"));
+for (const id of ["cards-missing", "fsets"]) {
+  $(id).addEventListener("click", (e) => {
+    const box = listOf(e.currentTarget), a = e.target.closest("button[data-askcancel], button[data-askgo]");
+    if (a) { if (!ASK) return; if (a.dataset.askcancel !== undefined) return closeAsk(true); return addMissing(ASK.cards, [a], box, ASK.code, []); }
+    const all = e.target.closest("button[data-addall]");   // a set's Add all: every card it misses, to that set
+    if (all) { const code = all.closest(".fset").dataset.code;
+      return askAdd(all.closest(".missw").querySelector(".mconfirm"), FOUND.filter((m) => m.code === code).map((m) => ({ title: m.title, set: m.code, copies: Math.min(9, m.copies) })), code, all); }
+    const b = e.target.closest("button[data-add], button[data-go], button[data-cancel]"); if (!b) return;
+    const tr = b.closest("tr"), i = +tr.dataset.i, m = rowsOf(box)[i], code = codeOf(box, i);
+    if (b.dataset.add !== undefined) return openAdd(box, i);
+    if (b.dataset.cancel !== undefined) return closeAdd(true);
+    const n = +tr.querySelector("[data-n]").value;
+    if (!(Number.isInteger(n) && n >= 1 && n <= 9)) { say(code, "Copies: 1 to 9.", "err"); return; }
+    const near = (dir) => { let r = tr[dir]; while (r && r.hidden) r = r[dir]; return r; };   // the rows to put focus on after, in turn
+    const keys = [tr, near("nextElementSibling"), near("previousElementSibling")].filter(Boolean).map((r) => r.dataset.key);
+    addMissing([{ title: m.title, set: tr.querySelector("[data-set]").value, copies: n }], [...tr.querySelectorAll("button")], box, code, keys);
+  });
+  $(id).addEventListener("keydown", (e) => {   // in a form: Enter adds, Esc cancels; in a confirmation, Esc cancels
+    if (e.target.closest(".addf")) {
+      if (e.key === "Enter") { e.preventDefault(); e.target.closest(".addf").querySelector("[data-go]").click(); }
+      if (e.key === "Escape") closeAdd(true);
+    } else if (e.target.closest(".mconfirm") && e.key === "Escape") closeAsk(true);
+  });
+}
 
-/* ---------- sets in your photos: the sets worked out from the counted cards (api/sets/recognised), read only ---------- */
+/* ---------- missing cards: every automatically discovered set's missing cards (api/sets/recognised) ---------- */
+let MISSING = [];   // the rows listed
+async function loadMissing() {
+  const el = $("missingcards"), line = (text, cls = "") => `<h2>Missing cards</h2><div class="fset"><div class="pack"><span class="ev ${cls}">${text}</span></div></div>`;
+  if (!el.innerHTML) el.innerHTML = line("Loading…");
+  const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
+  if (view() !== "cards" || cardsSub() !== "missing") return;
+  MISSING = []; if (adding && adding.box === el) adding = null; closeAsk();
+  if (r.error) { el.innerHTML = line(`Couldn't load the missing cards: ${esc(r.error)}`, "err"); return missingShown(); }
+  MISSING = r.sets.flatMap((s, i) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name, order: i })));   // release order, then card A–Z
+  if (!MISSING.length) { el.innerHTML = line(r.sets.length ? "Nothing missing." : "No sets discovered in your photos yet."); missingShown(); return focusAfter(el); }
+  const cards = new Set(MISSING.map((m) => m.title)).size, copies = MISSING.reduce((n, m) => n + m.copies, 0);
+  el.innerHTML = `<h2><span>${nCards(cards)}, ${nCopies(copies)} missing</span><span class="n match"></span></h2>
+    <div class="missw"><table class="miss"><thead><tr>${sortHead("Card")}${sortHead("Set", true)}${sortHead("Missing", false, true)}<th></th></tr></thead>
+    <tbody>${MISSING.map((m, i) => `<tr data-i="${i}" data-key="${esc(rowKey(m))}"><td><span class="dotf" data-f="${esc(m.faction || "")}"></span>${esc(m.title)}</td>
+      <td data-v="${String(m.order).padStart(4, "0")}">${esc(m.set)}</td><td class="num" data-v="${m.copies}">${m.copies}</td>
+      <td class="act">${ADD_BUTTON}</td></tr>`).join("")}</tbody></table>
+    <p class="nomatch" hidden></p></div>`;
+  filterTable($("mq"), el, 2);
+  missingShown();
+  focusAfter(el);
+}
+const shownMissing = () => [...$("missingcards").querySelectorAll("tbody tr")].filter((r) => !r.hidden).map((r) => MISSING[+r.dataset.i]);
+function missingShown() { $("maddall").disabled = !shownMissing().length; }   // after the list or the filter changes
+function mMsg(text, cls) { $("mmsg").className = "msgline lead" + (cls ? " " + cls : ""); $("mmsg").textContent = text; }
+$("maddall").onclick = () => {
+  const cards = shownMissing().map((m) => ({ title: m.title, set: m.code, copies: Math.min(9, m.copies) }));
+  if (cards.length) askAdd($("mconfirm"), cards, null, $("maddall"));
+};
+
+/* ---------- sets in your photos: the sets worked out from the counted cards (api/sets/recognised); a set's missing
+   cards can be added (above) ---------- */
+let FOUND = [];   // every set's missing cards, as its lists show them
 async function loadFound() {
   const el = $("fsets");
   if (!el.innerHTML) el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev">Loading…</span></div></div>`;
   const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
   if (view() !== "sets" || setsSub() !== "found") return;
+  FOUND = []; if (adding && adding.box === el) adding = null; closeAsk();
   if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return; }
+  FOUND = r.sets.flatMap((s) => s.missing.map((m) => ({ ...m, code: s.code, set: s.name })));
   const tip = `<button type="button" class="tip" popovertarget="tip_found" aria-label="About sets in your photos">?</button>`;
   const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";
   el.innerHTML = `<h2><span>${r.sets.length ? `${nOf(r.sets.length, "set")} in your photos` : "Sets in your photos"}${tip}</span></h2>` +
     (empty ? `<div class="fset"><div class="pack"><span class="ev">${empty}</span></div></div>` : r.sets.map(foundRow).join(""));
+  if (AFTER && AFTER.box === "fsets") for (const code of AFTER.open) {   // after an add: the sets that were open stay open
+    const b = fsetOf(code) && fsetOf(code).querySelector("button.pack");
+    if (b) openSetList(b, true);
+  }
+  showFmsg();
+  focusAfter(el);
 }
 // a sortable column's header: the table opens sorted by the first column, A–Z
 const sortHead = (label, on = false, num = false) =>
@@ -808,13 +876,19 @@ function foundRow(s) {
   const head = `<span><span class="name">${esc(s.name)}</span>${s.count > 1 ? `<span class="boxes">×${s.count}</span>` : ""}
       <span class="ev">${(s.copies_seen + s.copies_added).toLocaleString()} of ${nCopies(s.copies_full)}${s.copies_added ? `, ${s.copies_added.toLocaleString()} manually added` : ""}</span></span>
     <span class="yr">${(s.date || "").slice(0, 4)}</span>`;
-  if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
-  return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
+  if (!s.missing_copies) return `<div class="fset" data-code="${esc(s.code)}"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
+  const rows = FOUND.map((m, i) => [m, i]).filter(([m]) => m.code === s.code).sort(([a], [b]) => a.title.localeCompare(b.title));
+  return `<div class="fset" data-code="${esc(s.code)}"><button type="button" class="pack" aria-expanded="false">${head}
     <span class="state"><span class="pill warn">${s.missing_copies} missing</span><span class="chev" aria-hidden="true">›</span></span></button>
-    <div class="missw" hidden><table class="miss"><thead><tr>
-      ${sortHead("Card", true)}${sortHead("Missing", false, true)}</tr></thead>
-      <tbody>${[...s.missing].sort((a, b) => a.title.localeCompare(b.title)).map((m) => `<tr><td>${esc(m.title)}</td>
-        <td data-v="${m.copies}">${m.copies}</td></tr>`).join("")}</tbody></table></div></div>`;
+    <div class="missw" hidden><div class="fadd"><button type="button" class="btn" data-addall>Add all</button></div>
+      <div class="mconfirm" hidden><p></p><div class="row"><button type="button" class="btn" data-askcancel>Cancel</button><span class="grow"></span><button type="button" class="btn primary" data-askgo>Add</button></div></div>
+      <table class="miss"><thead><tr>
+      ${sortHead("Card", true)}${sortHead("Missing", false, true)}<th></th></tr></thead>
+      <tbody>${rows.map(([m, i]) => `<tr data-i="${i}" data-key="${esc(rowKey(m))}"><td>${esc(m.title)}</td>
+        <td class="num" data-v="${m.copies}">${m.copies}</td><td class="act">${ADD_BUTTON}</td></tr>`).join("")}</tbody></table></div></div>`;
+}
+function openSetList(b, open) {   // a set's header: its list of missing cards opens or shuts under it
+  b.setAttribute("aria-expanded", open); b.parentElement.querySelector(".missw").hidden = !open;
 }
 function sortBy(th) {   // a column header clicked: sort by it; again flips the order. Numbers start with the most;
   const table = th.closest("table"), i = th.cellIndex, num = th.hasAttribute("data-num");   // ties go A–Z by card
@@ -830,8 +904,7 @@ $("fsets").addEventListener("click", (e) => {
   const sb = e.target.closest("button[data-sort]");
   if (sb) { sortBy(sb.parentElement); return; }
   const b = e.target.closest("button.pack"); if (!b) return;   // a set with missing cards: its list opens under it
-  const open = b.getAttribute("aria-expanded") !== "true";
-  b.setAttribute("aria-expanded", open); b.nextElementSibling.hidden = !open;
+  openSetList(b, b.getAttribute("aria-expanded") !== "true");
 });
 
 /* ---------- the Review screen: Photos (each photo with what was read on it) and Cards (the counts) ---------- */
