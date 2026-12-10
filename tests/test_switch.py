@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import support
-import db, decks, pool, switch
+import db, decks, nrdb, pool, suggest_sets, switch
 from web import collection
 
 # A collection as schema 6 kept it: a binder showing Hedge Fund, Snare! and two Wotan; core and a pre-built deck owned,
@@ -400,11 +400,26 @@ class CallersTest(unittest.TestCase):
         for t, e in r["cards"].items():
             self.assertEqual(e["owned"], cp[t]["copies"] if t in cp else 0, t)
             self.assertFalse({"sources", "confirmed", "seen"} & set(e), t)
-        if "Hedge Fund" in r["cards"]:
-            self.assertEqual(r["cards"]["Hedge Fund"]["binders"], "b1:1")
+        self.assertEqual((r["cards"]["Hedge Fund"]["binders"], r["cards"]["Hedge Fund"]["code"]), ("b1:1", "01110"))
+
+    def test_the_deck_data_prints_a_card_as_in_a_set_the_photos_show(self):
+        path = Path(tempfile.mkdtemp(dir=support.TMP)) / "t.db"
+        con = db.connect(path)
+        code = {(c["pack_code"], c["title"]): c["code"] for c in nrdb.cards()}
+        self.assertEqual(decks.build(con, 99)["cards"]["Hedge Fund"]["code"], code["sg", "Hedge Fund"])  # the latest
+        with con:  # five of core's cards, printed there: core is a set the photos show, and no set is manually added
+            con.execute("INSERT INTO batches (slug, name, imported_at) VALUES ('b1', 'B1', '2026-12-01')")
+            for i, t in enumerate(("Wyrm", "Corroder", "Diesel", "Snare!", "Ice Wall")):
+                con.execute("INSERT INTO pockets (batch, photo, pos, read_state, title, printing) "
+                            "VALUES ('b1', 'P1', ?, 'voted', ?, ?)", (f"r1c{i + 1}", t, code["core", t]))
+            db.count_pockets(con, "b1")
+        self.assertEqual([s["code"] for s in suggest_sets.recognise(con)["sets"]], ["core"])
+        cards = decks.build(con, 99)["cards"]
+        self.assertEqual((cards["Hedge Fund"]["code"], cards["Ice Wall"]["code"], cards["Wotan"]["code"]),
+                         (code["core", "Hedge Fund"], code["core", "Ice Wall"], code["st", "Wotan"]))
+        con.close()
 
     def test_a_batch_suggests_a_second_copy_of_a_set(self):
-        import suggest_sets
         with self.con:
             self.con.execute("INSERT INTO batch_cards (batch, title, pockets) VALUES ('b1', 'Diesel', 4)")
         extra = suggest_sets.suggest(self.con, "b1")["extra_copies"]
