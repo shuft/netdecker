@@ -19,6 +19,8 @@ header nav a { color: var(--muted); text-decoration: none; margin-right: 12px; }
 header nav a:hover { color: var(--ink); }
 header nav a.on { color: var(--ink); font-weight: 600; }
 header .count { color: var(--muted); }
+header .unchk { color: var(--muted); }   /* cards not counted yet: common.js showUnchecked */
+header .unchk a { color: var(--accent); }
 header .setlink { margin-left: auto; color: var(--muted); text-decoration: none; }
 header .setlink:hover { color: var(--ink); }
 .theme { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 4px 10px; font: inherit; cursor: pointer; }
@@ -31,6 +33,11 @@ code { background: var(--bg); padding: 2px 6px; border-radius: 4px; }
 .bar button { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer; }
 .bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .bar button:disabled { opacity: .5; cursor: default; }
+/* a small rounded label: a batch's state; warn: something to look at, such as cards not counted yet */
+.pill { font-size: 12px; padding: 2px 9px; border-radius: 10px; background: var(--line); color: var(--muted); white-space: nowrap; }
+.pill.done { background: var(--ok-bg); color: var(--ok-ink); }
+.pill.run { background: var(--own); color: var(--accent); }
+.pill.err, .pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
 /* (?) help: a round button by a label; its text in a popover (common.js places it by the button) */
 .tip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; padding: 0;
   border: 1px solid var(--muted); border-radius: 50%; background: none; color: var(--muted); font: 600 10.5px/1 system-ui, sans-serif;

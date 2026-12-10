@@ -1,6 +1,6 @@
 """The collection database: made and upgraded, a reading imported (hand fixes kept, corrections flagged), a batch's
-cards per pocket and one pocket's own number, and what you own worked out from sets, binders and singles; the Sets and
-Singles pages' writes."""
+cards per pocket and one pocket's own number, its unchecked cards, and what you own worked out from sets, binders and
+singles; the Sets and Singles pages' writes."""
 import csv, json, os, shutil, sqlite3, tempfile, time, unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -599,6 +599,76 @@ class OwnPocketCardsTest(BatchCase):
             con.execute("DELETE FROM batch_cards WHERE batch = ?", (self.slug,))
         self.assertEqual(self.fix("r1c1", cards=None), True)  # 3 to 1, a positive correction and no row: no "photos show -2"
         self.assertEqual(self.pocket("r1c1")["cards"], None)
+
+
+class UncheckedTest(BatchCase):
+    """Unchecked cards: pockets the reading couldn't settle aren't counted until checked on the Review screen. The
+    batches list gives each batch's, and the total across batches."""
+    name, slug = "Unchecked Test", "unchecked-test"
+    other, other_slug = "Unchecked Other", "unchecked-other"
+    unread = "Unchecked Unread"
+
+    def setUp(self):
+        super().setUp()
+        self.read({"P1": {"r1c1": "Ice Wall", "r1c2": "Hedge Fund", "r1c3": "Enigma", "r1c4": "Wotan"}})
+        self.unsettle(self.slug, "r1c1", "r1c2")
+        with writing() as con:  # flagged, but read: counted, so not unchecked
+            con.execute("UPDATE pockets SET flag = 'the reads disagreed' WHERE batch = ? AND pos = 'r1c3'", (self.slug,))
+
+    def tearDown(self):
+        super().tearDown()
+        for name in (self.other, self.unread):
+            shutil.rmtree(paths.PHOTOS / name, ignore_errors=True)
+        shutil.rmtree(paths.RUNS / self.other_slug, ignore_errors=True)
+        with writing() as con:
+            con.execute("DELETE FROM batches WHERE slug = ?", (self.other_slug,))
+
+    def unsettle(self, slug, *pos):
+        """Pockets the reading couldn't settle: to check, no card counted."""
+        with writing() as con:
+            con.execute(f"UPDATE pockets SET read_state = 'review', title = '', read_title = 'Ice Wall' "
+                        f"WHERE batch = ? AND pos IN ({', '.join('?' * len(pos))})", (slug, *pos))
+            db.count_pockets(con, slug)
+
+    def counts(self, b):
+        return b["unchecked"], b["unchecked_cards"], b["to_check"], b["cards"]
+
+    def test_each_batch_at_one_and_three_cards_per_pocket(self):
+        self.assertEqual(self.counts(self.listed()), (2, 2, 3, 2))  # to check: the two unchecked and the flagged one
+        batches.set_pocket_cards(self.name, 3)
+        self.assertEqual(self.counts(self.listed()), (2, 6, 3, 6))
+
+    def test_a_checked_pocket_is_counted_not_unchecked(self):
+        with writing() as con:
+            review.write_pocket(con, self.name, {"photo": "P1", "pos": "r1c1", "title": "Ice Wall"})  # Confirm
+            self.assertEqual(con.execute("SELECT fixed FROM pockets WHERE batch = ? AND pos = 'r1c1'",
+                                         (self.slug,)).fetchone()[0], 1)
+        self.assertEqual(self.counts(self.listed()), (1, 1, 2, 3))
+
+    def test_the_total_across_batches(self):
+        (paths.PHOTOS / self.other).mkdir()
+        (paths.PHOTOS / self.unread).mkdir()  # not read yet: nothing unchecked
+        write_reading(self.other_slug, {"P1": {"r1c1": "Hedge Fund", "r1c2": "Wotan"}})
+        with writing() as con:
+            db.import_batch(con, self.other_slug, self.other)
+        self.unsettle(self.other_slug, "r1c2")
+        batches.set_pocket_cards(self.other, 3)
+        listed = batches.batches()
+        self.assertEqual(self.counts(next(b for b in listed if b["name"] == self.other)), (1, 3, 1, 3))
+        self.assertEqual(self.counts(next(b for b in listed if b["name"] == self.unread))[:2], (0, 0))
+        both = [self.other, self.name]
+        self.assertEqual(batches.unchecked_total(listed), {"unchecked": 3, "unchecked_cards": 2 + 3,
+                                                           "unchecked_batches": 2, "unchecked_names": both})
+        batches.set_pocket_cards(self.name, 3)
+        total = {"unchecked": 3, "unchecked_cards": 6 + 3, "unchecked_batches": 2, "unchecked_names": both}
+        self.assertEqual(batches.unchecked_total(batches.batches()), total)
+        self.assertEqual(batches.unchecked_now(), total)  # the Decks page's: the same, from the database alone
+        with writing() as con:
+            for pos in ("r1c1", "r1c2"):
+                review.write_pocket(con, self.name, {"photo": "P1", "pos": pos, "title": "Ice Wall"})
+        total = {"unchecked": 1, "unchecked_cards": 3, "unchecked_batches": 1, "unchecked_names": [self.other]}
+        self.assertEqual(batches.unchecked_total(batches.batches()), total)
+        self.assertEqual(batches.unchecked_now(), total)
 
 
 class OwnedTest(unittest.TestCase):
