@@ -117,7 +117,7 @@ class BatchFlowTest(unittest.TestCase):
         self.assertEqual(ph["pocket_cards"], 2)  # the Review header: pockets, and the cards they hold
         fixes = ph["corrections"]
         self.assertEqual(fixes["Hedge Fund"]["change"], 2)
-        self.assertRegex(fixes["Hedge Fund"]["review"], r"^Cards per pocket changed from 1 to 2 on \d{4}-\d\d-\d\d\. "
+        self.assertRegex(fixes["Hedge Fund"]["review"], r"^Copies in each pocket changed from 1 to 2 on \d{4}-\d\d-\d\d\. "
                                                          r"Your change of \+2 was made before that, so it may now count twice\.$")
 
         # turned a quarter and read again from the start: the same cards, the turn recorded, the cards per pocket kept

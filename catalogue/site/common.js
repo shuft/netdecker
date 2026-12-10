@@ -18,14 +18,15 @@ async function api(path, body) {
 
 /* The header's cards not counted yet across your batches (pockets still to check on Review), from /api/batches or
    /api/unchecked: the cards in a warning pill, and the one batch's Review screen or Import history; nothing at 0. */
-const nCards = (n) => `${n.toLocaleString()} card${n === 1 ? "" : "s"}`;   // "1 card", "1,500 cards"
+const nCards = (n) => `${n.toLocaleString()} card${n === 1 ? "" : "s"}`;   // "1 card", "1,500 cards": distinct cards
+const nCopies = (n) => `${n.toLocaleString()} cop${n === 1 ? "y" : "ies"}`;   // "1 copy", "1,500 copies": how many
 function showUnchecked(t) {
   const el = $("unchk"), n = (t && t.unchecked_cards) || 0;
   if (!el) return;
   el.hidden = !n;
   if (!n) { el.innerHTML = ""; return; }
   const one = t.unchecked_batches === 1 && t.unchecked_names[0];
-  el.innerHTML = `<span class="pill warn">${nCards(n)}</span> not counted yet, in ${one
+  el.innerHTML = `<span class="pill warn">${nCopies(n)}</span> not counted yet, in ${one
     ? `<a href="collection.html#batch/${encodeURIComponent(one)}">${esc(one)}</a>`
     : `<a href="collection.html#add/history">${t.unchecked_batches.toLocaleString()} batches</a>`}`;
 }

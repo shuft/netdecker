@@ -290,7 +290,7 @@ class PocketCardsTest(BatchCase):
         self.assertEqual(fixes["Ice Wall"], (-1, ""))
         self.assertEqual(fixes["Hedge Fund"][0], 2)
         self.assertEqual(fixes["Hedge Fund"][1],
-                         f"Cards per pocket changed from 1 to 3 on {db.now()[:10]}. Your change of +2 was made before "
+                         f"Copies in each pocket changed from 1 to 3 on {db.now()[:10]}. Your change of +2 was made before "
                          "that, so it may now count twice.")
         self.assertEqual(self.last_change()[1]["corrections_to_review"], ["Hedge Fund"])
         self.assertEqual(self.listed()["to_check"], 1 + 2)  # the change to recheck; two cards whose set wasn't read
@@ -327,7 +327,7 @@ class PocketCardsTest(BatchCase):
         with reading() as con:
             review = {r["title"]: r["review"] for r in con.execute("SELECT title, review FROM corrections")}
         self.assertEqual(review["Ice Wall"], "")
-        self.assertTrue(review["Hedge Fund"].startswith("Read again earlier. Cards per pocket changed from 1 to 2"),
+        self.assertTrue(review["Hedge Fund"].startswith("Read again earlier. Copies in each pocket changed from 1 to 2"),
                         review["Hedge Fund"])
 
     def test_a_bad_pocket_cards_file(self):
@@ -335,7 +335,7 @@ class PocketCardsTest(BatchCase):
         f.parent.mkdir(parents=True)
         f.write_text("lots\n")
         self.assertEqual(self.listed()["pocket_cards"], 1)  # the list still works
-        with self.assertRaisesRegex(ValueError, "cards per pocket must be 1 to 4, not 'lots'"):
+        with self.assertRaisesRegex(ValueError, "copies in each pocket must be 1 to 4, not 'lots'"):
             self.read({"P1": {"r1c1": "Hedge Fund"}})  # the first import refuses it
         out, _ = batches.set_pocket_cards(self.name, 2)
         self.assertEqual((out["was"], f.read_text()), (1, "2\n"))  # written anew
@@ -476,7 +476,7 @@ class OwnPocketCardsTest(BatchCase):
 
     def test_refused_out_of_range_while_reading_and_with_no_counted_card(self):
         for bad in (0, 5, "2", 2.0, True):
-            with self.assertRaisesRegex(ValueError, "cards in this pocket: a whole number from 1 to 4", msg=repr(bad)):
+            with self.assertRaisesRegex(ValueError, "copies in this pocket: a whole number from 1 to 4", msg=repr(bad)):
                 self.fix("r1c1", cards=bad)
         with self.assertRaisesRegex(ValueError, "^There's no card in this pocket to count.$"):
             self.fix("r1c4", cards=2)
@@ -502,14 +502,14 @@ class OwnPocketCardsTest(BatchCase):
         self.fix("r1c1", cards=3)
         day = db.now()[:10]
         self.assertEqual(self.fixes(), {
-            "Ice Wall": (2, f"Read again earlier. Cards in one Ice Wall pocket changed from 1 to 3 on {day}. Your change "
+            "Ice Wall": (2, f"Read again earlier. Copies in one Ice Wall pocket changed from 1 to 3 on {day}. Your change "
                             "of +2 was made before that, so it may now count twice."),
             "Hedge Fund": (1, "")})
         self.assertEqual(self.last_change()[1]["corrections_to_review"], ["Ice Wall"])
         with writing() as con:
             batches.write_corrections(con, self.name, {}, "", keep=["Ice Wall"])
         self.fix("r1c1", cards=None)  # fewer
-        self.assertEqual(self.fixes()["Ice Wall"][1], f"Cards in one Ice Wall pocket changed from 3 to 1 on {day}. Your "
+        self.assertEqual(self.fixes()["Ice Wall"][1], f"Copies in one Ice Wall pocket changed from 3 to 1 on {day}. Your "
                                                       "change of +2 was made before that, so check it still adds the "
                                                       "copies you meant.")
 

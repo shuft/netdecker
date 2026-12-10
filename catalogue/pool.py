@@ -32,7 +32,7 @@ def collection(con):
     lat = latest()
     for r in con.execute("SELECT batch, title, change FROM corrections ORDER BY id"):
         if r["title"] not in lat:
-            raise ValueError(f"correction for unknown title {r['title']!r}")
+            raise ValueError(f"a correction for an unknown card: {r['title']!r}")
         copies[r["title"]][r["batch"]] += r["change"]
         hand[r["title"]][r["batch"]] += r["change"]
         checks.pop(r["title"], None)  # a person has looked at it

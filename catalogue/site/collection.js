@@ -13,7 +13,7 @@ function load(state) {
   draft = { ...saved };
   ssaved = Object.fromEntries((S.adjustments || []).map((r) => [r.title, +r.copies]));
   sdraft = { ...ssaved };
-  $("count").textContent = `${S.summary.titles.toLocaleString()} titles · ${S.summary.cards.toLocaleString()} cards owned`;
+  $("count").textContent = `${nCards(S.summary.titles)} · ${nCopies(S.summary.cards)}`;
   render(); renderSingles(); dirty();
 }
 
@@ -25,8 +25,8 @@ function evidenceText(e) {   // why a set counts as owned, as stored ("11 unique
   return String(e || "").split(/;\s*/).filter(Boolean).map((part) => {
     let m;
     if ((m = part.match(/^(\d+) (?:titles )?unique(?: to it)? seen$/))) return `your photos show ${m[1]} cards that only come in this set`;
-    if (/^user(?: \(collection editor\))?$/.test(part)) return "added by you";
-    if ((m = part.match(/^user: (.+)$/))) return `added by you (${m[1]})`;
+    if (/^user(?: \(collection editor\))?$/.test(part)) return "manually added";
+    if ((m = part.match(/^user: (.+)$/))) return `manually added (${m[1]})`;
     return part;
   }).join("; ");
 }
@@ -75,7 +75,7 @@ function renderSet() {
   const by = { check: [], have: [], missing: [] };
   for (const c of SET.cards) by[tabOf(c)].push(c);
   const copies = SET.cards.reduce((n, c) => n + c.copies, 0), seen = SET.cards.reduce((n, c) => n + c.seen, 0);
-  $("dmeta").textContent = `${SET.cards.length} different cards, ${copies} copies in the set · ${seen} found in your photos`;
+  $("dmeta").textContent = `${nCards(SET.cards.length)}, ${nCopies(copies)} in the set · ${nCopies(seen)} found in your photos`;
   $("dtabs").innerHTML = TABS.map(([k, label]) => `<button data-tab="${k}" class="${k === ctab ? "on" : ""}">${label}<span class="n">${by[k].length}</span></button>`).join("");
   const list = by[ctab].sort((a, b) => a.title.localeCompare(b.title));
   const empty = { check: "Nothing to check: every card was found in your photos or checked by you.", have: "No cards here yet.", missing: "Nothing missing." }[ctab];
@@ -138,7 +138,7 @@ $("dsave").onclick = async () => {
     CARDLIST = null;
     const c = await api(`api/products/${encodeURIComponent(code)}/cards`);
     if (SET && SET.code === code) { setCards(c.cards); $("dmsg").className = "msg ok";
-      $("dmsg").textContent = `Saved ${j.titles} card${j.titles === 1 ? "" : "s"}. ${j.state.summary.cards.toLocaleString()} cards owned.`; renderSet(); }
+      $("dmsg").textContent = `Saved ${nCards(j.titles)}. ${nCopies(j.state.summary.cards)} owned.`; renderSet(); }
   } catch (err) {
     $("dmsg").className = "msg err"; $("dmsg").textContent = "Save failed: " + err.message; $("dsave").disabled = !cchanges().length;
   }
@@ -202,7 +202,7 @@ $("save").onclick = async () => {
     load(j.state);
     CARDLIST = null; loadCards();
     const decks = (j.log.match(/-> (\d+) distinct decks/) || [])[1];
-    dirty(`Saved. ${j.state.summary.cards.toLocaleString()} cards owned${decks ? `; ${(+decks).toLocaleString()} decks in the browser` : ""}.`, "ok");
+    dirty(`Saved. ${nCopies(j.state.summary.cards)} owned${decks ? `; ${(+decks).toLocaleString()} decks in the browser` : ""}.`, "ok");
   } catch (err) {
     dirty("Save failed: " + err.message, "err");
     $("save").disabled = $("discard").disabled = !allChanges();
@@ -301,7 +301,7 @@ $("updlg").addEventListener("close", () => {
   else {
     file = null; $("zip").value = "";
     if (upDone) {   // closed after a failed save: the photos stay
-      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The cards in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
+      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The copies in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
       upDone = null; loadBatches();
     }
   }
@@ -339,12 +339,12 @@ function upload(andProcess) {
 async function afterUpload(andProcess) {   // the zip is in: cards per pocket (kept for the first reading), then the reading or the hints
   const { name, photos, skipped } = upDone;
   if (upCards !== 1) {
-    setUploading(true); $("uptext").textContent = "Saving cards in each pocket…";
+    setUploading(true); $("uptext").textContent = "Saving copies in each pocket…";
     const r = await savePocketCards(name, upCards);
     setUploading(false);
     if (!r.ok) {   // the pop-up stays, the reading not started; its buttons try again without uploading again
       $("uprog").hidden = true; $("zipname").disabled = $("change").disabled = true;   // the photos are in, under that name
-      dlgMsg(`${nPhotos(photos)} uploaded as “${name}”, but the cards in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
+      dlgMsg(`${nPhotos(photos)} uploaded as “${name}”, but the copies in each pocket weren't saved (${r.error}). Press Upload only or Upload & process to try again.`, "err");
       return;
     }
   }
@@ -417,7 +417,7 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
 function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share
   return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
     ${tipBox(where, "side", "If the photos hold only Corp or only Runner cards, pick that side. Picking a side stops mix-ups with similar-looking cards from the other side.")}
-    ${cards ? `${tipLabel(where, "per", "Cards in each pocket", "About cards in each pocket")}<span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
+    ${cards ? `${tipLabel(where, "per", "Copies in each pocket", "About copies in each pocket")}<span class="seg" data-hper>${[1, 2, 3, 4].map((n) => `<button type="button" data-per="${n}"${n === cards ? ' class="on"' : ""}>${n}</button>`).join("")}</span>
     ${tipBox(where, "per", "Count each pocket as this many copies of its card.")}` : ""}
     ${hintFields(hints, side, where)}`;
 }
@@ -509,7 +509,7 @@ const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
 function uncheckedLine(b) {
   if (!b.unchecked_cards) return "";
   const key = `unchk_${encodeURIComponent(b.name)}`;   // the batch's own: no whitespace, so a valid id
-  return `<div class="meta"><span class="pill warn">${nCards(b.unchecked_cards)}</span> not counted yet<button type="button"
+  return `<div class="meta"><span class="pill warn">${nCopies(b.unchecked_cards)}</span> not counted yet<button type="button"
     class="tip" popovertarget="tip_b_${key}" aria-label="About cards not counted yet">?</button></div>
     ${tipBox("b", key, "Check these cards on Review to count them.")}`;
 }
@@ -520,17 +520,17 @@ function batchCard(b, running) {
   return `<div class="bcard" data-name="${esc(b.name)}">
     <div class="ttl"><b title="${esc(b.name)}">${esc(b.name)}</b>${pill}</div>
     <div class="meta">${b.cards_only ? `photos removed ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
-      ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${b.cards} card${b.cards === 1 ? "" : "s"} read` : ""}</div>
+      ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${nCopies(b.cards)} read` : ""}</div>
     ${uncheckedLine(b)}
     <div class="meta hsum"><span title="${esc(hintText(b.side, b.hints, true))}">${esc(hintText(b.side, b.hints))}</span>
       <button class="linkbtn" data-act="hints" ${b.running || b.cards_only || confirming === b.name ? "disabled" : ""}
         ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${Object.keys(b.hints || {}).length ? "Edit" : "Add hints"}</button></div>
     ${b.running ? `<div><div class="prog"><i class="fill"></i></div><div class="log meta">Starting…</div></div>` : ""}
     ${confirming === b.name ? `<div class="confirm">${b.cards_only
-        ? `<p>Remove the ${b.cards} cards read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
+        ? `<p>Remove the ${nCopies(b.cards)} read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Remove cards</button></div>`
         : b.processed
-        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${b.cards} cards (${b.titles} titles) read from them?</p>
+        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${nCopies(b.cards)} (${nCards(b.titles)}) read from them?</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span>
              <button class="btn" data-act="keep-cards" title="Deletes the photos; the cards stay in your collection">Keep cards</button>
              <button class="btn danger solid" data-act="drop-cards" title="Deletes the photos and takes their cards out of your collection">Delete cards too</button></div>`
@@ -604,7 +604,7 @@ $("batches").addEventListener("click", async (e) => {
     if (j.error) upMsg(`Couldn't delete ${name}: ${j.error}`, "err");
     else {
       upMsg(b && b.cards_only ? `Cards from ${name} removed; collection and decks rebuilt.`
-        : keepCards ? `Photos in ${name} deleted; its ${b ? b.cards : ""} cards stay in your collection.`
+        : keepCards ? `Photos in ${name} deleted; its ${b ? nCopies(b.cards) : "cards"} stay in your collection.`
         : `${name} deleted${j.rebuilt ? "; collection and decks rebuilt" : ""}.`, "ok");
       if (j.state) { const keep = { ...draft }; load(j.state); for (const k in keep) if (k in draft) draft[k] = keep[k]; render(); dirty(); }
     }
@@ -670,17 +670,18 @@ async function loadAll() {
   if (view() !== "cards" || cardsSub() !== "all") return;
   if (r.error) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load your cards: ${esc(r.error)}</span></div></div>`; return; }
   if (!r.owned.length) { el.innerHTML = `<h2>Your cards</h2><div class="fset"><div class="pack"><span class="ev">No cards yet.</span></div></div>`; return; }
-  el.innerHTML = `<h2><span>${nCards(r.cards)}, ${nOf(r.titles, "title")}</span><span class="n" id="amatch"></span></h2>
+  el.innerHTML = `<h2><span>${nCards(r.titles)}, ${nCopies(r.cards)}</span><span class="n" id="amatch"></span></h2>
     <div class="missw"><table class="miss"><thead><tr>${sortHead("Card", true)}${sortHead("Copies", false, true)}${sortHead("From")}</tr></thead>
     <tbody>${r.owned.map((c) => `<tr><td><span class="dotf" data-f="${esc(c.faction)}"></span>${esc(c.title)}</td>
       <td class="num" data-v="${c.copies}">${c.copies}</td><td>${esc(fromText(c.from))}</td></tr>`).join("")}</tbody></table>
     <p class="nomatch" id="anone" hidden></p></div>`;
   filterAll();
 }
-function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added ×1": the copies only when there's more than one source
+function fromText(from) {   // "Binder 1 ×2 · Binder 3 ×1 · manually added ×1": the copies only when there's more than one source;
+  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; copies taken off: "−1 manually removed"
   const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
-  return from.map((f) => f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? "+" : "−"}${Math.abs(f.hand)} by hand)` : ""}`
-    : f.added ? `manually added${x(f.added)}` : `−${-f.removed} by hand`).join(" · ");
+  return from.map((f) => f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
+    : f.added ? `manually added${x(f.added)}` : `−${-f.removed} manually removed`).join(" · ");
 }
 function filterAll() {   // the filter box: titles containing what's typed
   const q = $("aq").value.trim().toLowerCase(), rows = [...$("allcards").querySelectorAll("tbody tr")];
@@ -710,7 +711,7 @@ const sortHead = (label, on = false, num = false) =>
   `<th aria-sort="${on ? "ascending" : "none"}"${num ? " data-num" : ""}><button type="button" data-sort>${label}</button></th>`;
 function foundRow(s) {
   const head = `<span><span class="name">${esc(s.name)}</span>${s.count > 1 ? `<span class="boxes">×${s.count}</span>` : ""}
-      <span class="ev">${s.copies_seen} of ${s.copies_full} cards</span></span>
+      <span class="ev">${s.copies_seen} of ${nCopies(s.copies_full)}</span></span>
     <span class="yr">${(s.date || "").slice(0, 4)}</span>`;
   if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
   return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
@@ -810,8 +811,8 @@ function renderPhotos() {
   const per = PH.pocket_cards || 1;   // counted pockets (a card voted or fixed in them), and the copies they hold:
   const counted = all.filter((k) => k.counted), cards = counted.reduce((n, k) => n + (k.cards || per), 0);   // each its own number, else the batch's
   const todo = all.filter(toCheck).length + Object.values(PH.corrections || {}).filter((c) => c.review).length;
-  $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nOf(cards, "card")})`
-    : `${nOf(cards, "card")} on ${nPhotos(photos.length)}`) + " · "
+  $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nCopies(cards)})`
+    : `${nCopies(cards)} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
   if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
@@ -954,7 +955,7 @@ function renderPanel() {
       <label for="pp-title">Card</label><input id="pp-title" list="alltitles" value="${esc(title)}" placeholder="No card: an empty sleeve" autocomplete="off">
       <label for="pp-print">Set</label><select id="pp-print">${printingOptions(title, k.title === title ? k.printing : "")}</select>
       <label for="pp-note">Note (optional)</label><input id="pp-note" maxlength="200" value="${esc(k.note || "")}" placeholder="e.g. two copies in this sleeve">
-      ${k.counted ? `${tipLabel("pp", "cards", "Cards in this pocket", "About cards in this pocket")}<span class="seg" id="pp-cards">${[null, 1, 2, 3, 4].map((n) =>
+      ${k.counted ? `${tipLabel("pp", "cards", "Copies in this pocket", "About copies in this pocket")}<span class="seg" id="pp-cards">${[null, 1, 2, 3, 4].map((n) =>
         `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
       ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}` : ""}
     </div>
@@ -1314,7 +1315,7 @@ function renderBatch() {
   const shown = mine.filter((t) => (!q || t.toLowerCase().includes(q)) && (!only || bdraft[t] || bsaved[t]));
   const pockets = mine.reduce((a, t) => a + ((BATCH.by[t] || { read: 0 }).read + (bdraft[t] || 0)), 0);
   const fixed = mine.filter((t) => bdraft[t]).length;
-  $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${mine.length} different cards · ${pockets} copies${fixed ? ` · ${fixed} changed by you` : ""}</span></h2>` +
+  $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${nCards(mine.length)} · ${nCopies(pockets)}${fixed ? ` · ${fixed} changed by you` : ""}</span></h2>` +
     (shown.length ? shown.map(batchRow).join("") : `<div class="pack"><span class="ev">${q || only ? "Nothing in this batch matches." : "No cards read."}</span></div>`);
   const other = q && CARDLIST && CARDLIST.length
     ? CARDLIST.filter((c) => !mine.includes(c.title) && c.title.toLowerCase().includes(q))

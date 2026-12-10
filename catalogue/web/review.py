@@ -248,7 +248,7 @@ def write_pocket(con, name, body):
     if "cards" in body:
         cards = body["cards"]
         if cards is not None and (type(cards) is not int or cards not in db.POCKET_CARDS):
-            raise ValueError("cards in this pocket: a whole number from 1 to 4, or null for the batch's number")
+            raise ValueError("copies in this pocket: a whole number from 1 to 4, or null for the batch's number")
         if name in BUSY:
             raise ValueError(f"{name!r} is being read; wait for it to finish")
     if body.get("revert"):
@@ -257,7 +257,7 @@ def write_pocket(con, name, body):
     elif {"title", "printing", "note"} & set(body) or "cards" not in body:
         title = " ".join(str(body.get("title") or "").split())
         if title and title not in nrdb.latest():
-            raise ValueError(f"no card titled {title!r}")
+            raise ValueError(f"no card called {title!r}")
         codes = [x["code"] for x in printings_of(title)] if title else []
         printing = str(body.get("printing") or "")
         if printing and printing not in codes:

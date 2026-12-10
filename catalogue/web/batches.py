@@ -251,7 +251,7 @@ def write_corrections(con, name, changes, note, keep=()):
     done = 0
     for t, n in sorted(changes.items()):
         if t not in titles:
-            raise ValueError(f"no card titled {t!r}")
+            raise ValueError(f"no card called {t!r}")
         n = int(n)
         if not -99 <= n <= 99 or read.get(t, 0) + n < 0:
             raise ValueError(f"{t}: {read.get(t, 0)} read from the photos, so the change must be "
@@ -293,7 +293,7 @@ def set_pocket_cards(name, cards):
     review, and is logged. Returns ({pocket_cards, was, processed, corrections_to_review}, whether the collection
     changed)."""
     if type(cards) is not int or cards not in db.POCKET_CARDS:
-        raise ValueError("cards per pocket: a whole number from 1 to 4")
+        raise ValueError("copies in each pocket: a whole number from 1 to 4")
     s = slug(name)
     photos, work = paths.PHOTOS / name, paths.RUNS / s
     with reading() as con:

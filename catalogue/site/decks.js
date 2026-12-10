@@ -151,7 +151,7 @@ function missingCards(d) {
     .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in an assembled deck)" : ""}`).join(", ");
 }
 function statusBadge(d) {
-  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${d.short} card${d.short > 1 ? "s" : ""} also in another assembled deck</span>` : "");
+  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another assembled deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 

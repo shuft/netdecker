@@ -84,7 +84,7 @@ class ServerTest(unittest.TestCase):
         listed = {b["name"]: b for b in self.srv.ok("GET", "/api/batches")["batches"]}
         self.assertEqual((listed["Pocket Batch"]["pocket_cards"], bad.read_text()), (3, "3\n"))
         status, _, j = self.srv.post("/api/batches/Pocket%20Batch/pocket-cards", {"cards": 9})
-        self.assertEqual((status, j["error"]), (400, "cards per pocket: a whole number from 1 to 4"))
+        self.assertEqual((status, j["error"]), (400, "copies in each pocket: a whole number from 1 to 4"))
         self.assertEqual(self.srv.post("/api/batches/Nope/pocket-cards", {"cards": 2})[0], 400)
 
     def test_one_pockets_cards(self):
@@ -98,7 +98,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((ph["pocket_cards"], [k["cards"] for k in ph["photos"][0]["pockets"]]), (1, [3, None]))
         self.assertEqual(self.srv.ok("GET", B + "/cards")["cards"][0]["read"], 3)
         self.assertEqual(self.srv.ok("POST", B + "/pockets", {**at, "cards": None})["pocket"]["cards"], None)
-        for body, error in (({**at, "cards": 9}, "cards in this pocket: a whole number from 1 to 4, or null for the "
+        for body, error in (({**at, "cards": 9}, "copies in this pocket: a whole number from 1 to 4, or null for the "
                                                  "batch's number"),
                             ({"photo": "P1", "pos": "r1c2", "cards": 2}, "There's no card in this pocket to count.")):
             status, _, j = self.srv.post(B + "/pockets", body)

@@ -68,7 +68,7 @@ def write_singles(con, table):
     new = []
     for t, n in sorted(table.items()):
         if t not in titles:
-            raise ValueError(f"no card titled {t!r}")
+            raise ValueError(f"no card called {t!r}")
         n = int(n)
         if not -9 <= n <= 9:
             raise ValueError(f"copies for {t} must be -9 to 9")

@@ -286,7 +286,7 @@ def pending_pocket_cards(work):
     except (OSError, UnicodeDecodeError):
         n = "(unreadable)"
     if not (n.isdigit() and int(n) in POCKET_CARDS):
-        raise ValueError(f"{f}: cards per pocket must be 1 to 4, not {n[:20]!r}")
+        raise ValueError(f"{f}: copies in each pocket must be 1 to 4, not {n[:20]!r}")
     return int(n)
 
 
@@ -390,14 +390,14 @@ def flag_for_pocket_cards(con, batch_slug, was, now_):
     one after it. Not changed by themselves. Returns the titles marked."""
     following = {r["title"]: r["pockets"] - r["own_pockets"] for r in batch_copies(con, batch_slug)}
     return mark_positive(con, batch_slug, [t for t, n in following.items() if n],
-                         f"Cards per pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
+                         f"Copies in each pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
 
 
 def flag_for_pocket(con, batch_slug, title, was, now_):
     """After one counted pocket's cards changed from was to now_ (each its own number, else the batch's): mark the
     batch's title corrections that add copies of its card, as flag_for_pocket_cards does. Returns the titles marked."""
     return mark_positive(con, batch_slug, [title] if was != now_ else [],
-                         f"Cards in one {title} pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
+                         f"Copies in one {title} pocket changed from {was} to {now_} on {now()[:10]}.", now_ > was)
 
 
 def mark_positive(con, batch_slug, titles, what, more):
