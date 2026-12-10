@@ -1,6 +1,6 @@
 """Sets recognised from the photos alone (suggest_sets.recognise): printings counted in their packs, pockets whose
 printing isn't known counted in a pack the photos support, which packs make a set and how many boxes, the missing
-cards, the singles; and that it only reads. On the test card data: Wyrm is printed only in core, Wotan only in st."""
+cards (less the copies manually added in that set), the singles; and that it only reads. On the test card data: Wyrm is printed only in core, Wotan only in st."""
 import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
@@ -159,6 +159,47 @@ class RecogniseTest(unittest.TestCase):
                                            ("Diesel", "core2", False): 1})
         r = suggest_sets.recognise(self.con, "b2")
         self.assertEqual((r["batch"], r["pockets"], self.singles(r)), ("b2", 1, {("Wyrm", "core", False): 2}))
+
+    def add(self, *rows):
+        """Copies manually added: (title, set code, copies)."""
+        with self.con:
+            self.con.executemany("INSERT INTO singles (title, code, copies, updated_at) VALUES (?, ?, ?, 'now')", rows)
+
+    ONE_CORE = [("Diesel", "core", None), ("Snare!", "core", None), ("Ice Wall", "core", None),
+                ("Hedge Fund", "core", None), ("Wyrm", None, None)]   # 3 a pocket: one core box, Wyrm one beyond it
+
+    def test_copies_manually_added_with_a_set_fill_its_gaps_and_are_reported_as_added(self):
+        self.batch("b1", self.ONE_CORE, per=3)
+        self.add(("Enigma", "core", 2), ("Corroder", "core", 5), ("Sure Gamble", "core", 3),  # Corroder: 2 fit
+                 ("Wyrm", "core", 1), ("Enigma", "su21", 3))   # Wyrm: no gap; su21 isn't a set in the photos
+        r = suggest_sets.recognise(self.con)
+        core = self.sets(r)["core"]
+        self.assertEqual({m["title"]: (m["copies"], m["holds"], m["seen"], m["added"]) for m in core["missing"]},
+                         {"Gabriel Santiago: Consummate Professional": (1, 1, 0, 0),
+                          "Jinteki: Personal Evolution": (1, 1, 0, 0), "Enigma": (1, 3, 0, 2)})
+        self.assertEqual((core["copies_full"], core["copies_seen"], core["copies_added"], core["missing_copies"]),
+                         (24, 14, 7, 3))
+        self.assertEqual((list(self.sets(r)), core["count"]), (["core"], 1))
+        self.assertEqual({m["title"]: m["sets"] for m in core["missing"]}["Enigma"],
+                         ["core", "core2", "sc19", "su21"])  # every set it comes in, in release order
+        self.assertEqual(self.singles(r), {("Wyrm", "core", True): 1})   # the photos' singles: as they were
+        one = self.sets(suggest_sets.recognise(self.con, "b1"))["core"]  # one batch's: the photos alone
+        self.assertEqual((one["copies_added"], one["missing_copies"]), (0, 10))
+
+    def test_a_set_isnt_discovered_and_has_no_more_boxes_from_copies_manually_added(self):
+        self.batch("b1", [("Corroder", "core", None), ("Diesel", "core", None)])   # two core titles: not a set
+        self.add(*[(t, "core", 9) for t in ("Ice Wall", "Snare!", "Enigma", "Wyrm", "Hedge Fund")])
+        self.assertEqual(suggest_sets.recognise(self.con)["sets"], [])
+        self.batch("b2", self.ONE_CORE, per=3)
+        core = self.sets(suggest_sets.recognise(self.con))["core"]
+        self.assertEqual((core["count"], core["box_ratio"]), (1, 1.0))
+
+    def test_copies_manually_added_with_no_set_or_manually_removed_fill_nothing(self):
+        self.batch("b1", self.ONE_CORE, per=3)
+        self.add(("Enigma", "", 3), ("Sure Gamble", "core", -2))
+        core = self.sets(suggest_sets.recognise(self.con))["core"]
+        self.assertEqual((core["copies_added"], core["missing_copies"]), (0, 10))
+        self.assertEqual({m["title"]: m["copies"] for m in core["missing"]}["Enigma"], 3)
 
     def test_it_only_reads(self):
         self.batch("b1", [("Wyrm", None, None), ("Corroder", "core", None), ("Diesel", "core", None),

@@ -96,12 +96,42 @@ class SchemaTest(unittest.TestCase):
         old.commit()
         old.close()
         con = db.connect(path)
-        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "5")
+        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0],
+                         str(db.SCHEMA_VERSION))
         self.assertEqual([r[0] for r in con.execute("SELECT cards FROM pockets")], [None, None])
         self.assertEqual(pool.collection(con)["Hedge Fund"]["copies"], 4)
         for bad in (0, 5):
             with self.assertRaises(sqlite3.IntegrityError), con:
                 con.execute("UPDATE pockets SET cards = ?", (bad,))
+
+    def test_a_schema_5_database_keeps_its_singles_with_no_set(self):
+        path = Path(tempfile.mkdtemp(dir=support.TMP)) / "v5.db"
+        start = db.SCHEMA.index("CREATE TABLE IF NOT EXISTS singles")
+        schema5 = (db.SCHEMA[:start] + "CREATE TABLE IF NOT EXISTS singles (title TEXT PRIMARY KEY, copies INTEGER NOT "
+                   "NULL CHECK (copies BETWEEN -9 AND 9 AND copies != 0), note TEXT NOT NULL DEFAULT '', updated_at "
+                   "TEXT NOT NULL)" + db.SCHEMA[db.SCHEMA.index(";", start):])
+        old = sqlite3.connect(path)
+        old.executescript(schema5 + "INSERT INTO meta VALUES ('schema_version', '5');"
+                          "INSERT INTO singles VALUES ('Wotan', 2, 'bought', '2026-01-01T10:00:00'), "
+                          "('Hedge Fund', -1, 'lost', '2026-01-02T10:00:00');")
+        old.commit()
+        old.close()
+        con = db.connect(path)
+        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "6")
+        self.assertEqual(db.rows(con, "SELECT * FROM singles ORDER BY title"), [
+            {"title": "Hedge Fund", "code": "", "copies": -1, "note": "lost", "updated_at": "2026-01-02T10:00:00"},
+            {"title": "Wotan", "code": "", "copies": 2, "note": "bought", "updated_at": "2026-01-01T10:00:00"}])
+        self.assertEqual({t: r["copies"] for t, r in pool.card_pool(con).items()}, {"Wotan": 2})  # as before
+        with con:  # a card can now have a row for each set
+            con.execute("INSERT INTO singles (title, code, copies, updated_at) VALUES ('Wotan', 'st', 1, 'now')")
+        self.assertEqual(pool.card_pool(con)["Wotan"]["copies"], 3)
+        with self.assertRaises(sqlite3.IntegrityError), con:
+            con.execute("INSERT INTO singles (title, code, copies, updated_at) VALUES ('Wotan', 'st', 1, 'now')")
+        for bad in (0, 10, -10):
+            with self.assertRaises(sqlite3.IntegrityError), con:
+                con.execute("UPDATE singles SET copies = ? WHERE code = 'st'", (bad,))
+        db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
+        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM singles")), 3)
 
     def test_a_database_from_a_newer_version_is_refused(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "new.db"
@@ -816,6 +846,82 @@ class OwnedTest(unittest.TestCase):
         with self.assertRaises(ValueError), self.con:
             collection.write_checks(self.con, {"core": {"Hedge Fund": [1]}})  # core isn't owned
         self.assertEqual(pool.card_pool(self.con), {})
+
+
+
+class SinglesBySetTest(unittest.TestCase):
+    """Copies manually added per card and set: the singles editor's rows, and adding from Sets → Missing."""
+
+    def setUp(self):
+        self.con = fresh_db()
+
+    def rows(self):
+        return {(r["title"], r["code"]): r["copies"] for r in self.con.execute("SELECT * FROM singles")}
+
+    def logged(self, action):
+        return [json.loads(r[0]) for r in self.con.execute("SELECT detail FROM changes WHERE action = ? ORDER BY id",
+                                                           (action,))]
+
+    def test_a_cards_rows_add_up_and_the_editor_keeps_the_ones_with_a_set(self):
+        with self.con:
+            collection.write_singles(self.con, [{"title": "Hedge Fund", "set": "core", "copies": 2},
+                                                {"title": "Hedge Fund", "set": "sg", "copies": 1},
+                                                {"title": "Hedge Fund", "copies": -1}])
+        self.assertEqual(self.rows(), {("Hedge Fund", "core"): 2, ("Hedge Fund", "sg"): 1, ("Hedge Fund", ""): -1})
+        hf = pool.card_pool(self.con)["Hedge Fund"]
+        self.assertEqual((hf["copies"], hf["parts"]), (2, [("removed", "", -1), ("added", "core", 2), ("added", "sg", 1)]))
+        with self.con:
+            collection.write_singles(self.con, {"Hedge Fund": 3, "Wotan": 1})  # the editor's {title: copies}: no set
+        self.assertEqual(self.rows(), {("Hedge Fund", "core"): 2, ("Hedge Fund", "sg"): 1, ("Hedge Fund", ""): 3,
+                                       ("Wotan", ""): 1})
+        with self.con:
+            collection.write_singles(self.con, {})
+        self.assertEqual(self.rows(), {("Hedge Fund", "core"): 2, ("Hedge Fund", "sg"): 1})
+        self.assertEqual(len(self.logged("singles")), 3)
+
+    def test_a_set_the_card_doesnt_come_in_is_refused(self):
+        for table, error in (([{"title": "Hedge Fund", "set": "st", "copies": 1}], "Hedge Fund doesn't come in that set"),
+                             ([{"title": "Hedge Fund", "set": "nope", "copies": 1}], "Hedge Fund doesn't come in that set"),
+                             ([{"title": "Wotan", "set": "st", "copies": 1}, {"title": "Wotan", "set": "st", "copies": 2}],
+                              "Wotan is listed twice for one set"),
+                             ([{"title": "Wotan", "set": "st", "copies": 10}], "copies for Wotan must be -9 to 9")):
+            with self.assertRaises(ValueError) as e, self.con:
+                collection.write_singles(self.con, table)
+            self.assertEqual(str(e.exception), error)
+        self.assertEqual(self.rows(), {})
+
+    def test_adding_from_missing(self):
+        with self.con:
+            self.assertEqual(collection.add_missing(self.con, [{"title": "Enigma", "set": "core", "copies": 2},
+                                                               {"title": "Enigma", "set": "su21", "copies": 3},
+                                                               {"title": "Wyrm", "set": "core", "copies": 1}]), (2, 6))
+            collection.add_missing(self.con, [{"title": "Enigma", "set": "core", "copies": 1}])  # adds to the row
+        self.assertEqual(self.rows(), {("Enigma", "core"): 3, ("Enigma", "su21"): 3, ("Wyrm", "core"): 1})
+        self.assertEqual(pool.card_pool(self.con)["Enigma"]["copies"], 6)
+        last = self.logged("missing-add")[-1]
+        self.assertEqual((last["added"], [r["copies"] for r in last["before"]], [r["copies"] for r in last["after"]]),
+                         ([{"title": "Enigma", "code": "core", "copies": 1}], [2], [3]))
+
+    def test_adding_to_copies_manually_removed_can_bring_them_back_to_none(self):
+        with self.con:
+            collection.write_singles(self.con, [{"title": "Wotan", "set": "st", "copies": -1}])
+            collection.add_missing(self.con, [{"title": "Wotan", "set": "st", "copies": 1}])
+        self.assertEqual(self.rows(), {})
+
+    def test_bad_adds_are_refused_and_change_nothing(self):
+        hf = {"title": "Hedge Fund", "set": "core"}
+        for items, error in (([{**hf, "set": "st", "copies": 1}], "Hedge Fund doesn't come in that set"),
+                             ([{"title": "Hedge Fund", "copies": 1}], "Pick a set for Hedge Fund."),
+                             ([{**hf, "copies": 0}], "copies for Hedge Fund must be 1 to 9"),
+                             ([{**hf, "copies": "2"}], "copies for Hedge Fund must be 1 to 9"),
+                             ([{**hf, "title": "No Such Card", "copies": 1}], "no card called 'No Such Card'"),
+                             ([{**hf, "copies": 5}, {**hf, "copies": 5}], "Hedge Fund in Core Set: 9 manually added "
+                                                                          "copies at most"),
+                             ([], "send the cards to add: [{title, set, copies}]")):
+            with self.assertRaises(ValueError) as e, self.con:
+                collection.add_missing(self.con, items)
+            self.assertEqual(str(e.exception), error)
+        self.assertEqual((self.rows(), self.logged("missing-add")), ({}, []))
 
 
 if __name__ == "__main__":

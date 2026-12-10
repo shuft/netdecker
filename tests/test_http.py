@@ -116,6 +116,19 @@ class ServerTest(unittest.TestCase):
                          {("Wotan", "st"), ("Wyrm", "core")})  # one title of a pack: a single
         self.assertEqual(self.srv.ok("GET", "/api/changes")["changes"], logged)  # reads only
 
+    def test_adding_missing_cards(self):
+        j = self.srv.ok("POST", "/api/missing/add", {"cards": [{"title": "Wyrm", "set": "core", "copies": 2},
+                                                               {"title": "Ice Wall", "set": "su21", "copies": 1}]})
+        self.assertEqual((j["ok"], j["cards"], j["copies"]), (True, 2, 3))
+        self.assertIn({"title": "Wyrm", "set": "core", "copies": 2, "note": "user (missing cards)"}, j["state"]["adjustments"])
+        self.assertEqual(self.srv.ok("GET", "/api/changes?limit=1")["changes"][0]["action"], "missing-add")
+        for body, error in (({"cards": [{"title": "Hedge Fund", "set": "st", "copies": 1}]},
+                             "Hedge Fund doesn't come in that set"),
+                            ({"cards": [{"title": "Wyrm", "set": "core", "copies": 8}]},
+                             "Wyrm in Core Set: 9 manually added copies at most")):
+            status, _, j = self.srv.post("/api/missing/add", body)
+            self.assertEqual((status, j["error"]), (400, error))
+
     # limits
     def test_a_big_body_is_refused_unread(self):
         with socket.create_connection(("127.0.0.1", self.srv.port), timeout=10) as s:

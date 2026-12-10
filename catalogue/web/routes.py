@@ -119,7 +119,8 @@ def product_cards(req):
 
 @route("POST", "/api/products")
 def save_products(req):
-    """Sets owned, and singles when the body has them: one transaction."""
+    """Sets owned, and singles when the body has them (collection.write_singles: every row, or {title: copies} for
+    those with no set): one transaction."""
     body = req.body
     with LOCK:
         with writing() as con:
@@ -128,6 +129,17 @@ def save_products(req):
                 collection.write_singles(con, body["singles"])
         log = collection.rebuild()
         return {"ok": True, "products": n, "log": log, "state": collection.state()}
+
+
+@route("POST", "/api/missing/add")
+def add_missing(req):
+    """{"cards": [{title, set, copies}]}: Sets → Missing's Add and Add all shown. Each card's copies are added to its
+    manually added copies in that set (a set it comes in), which fill that set's missing cards. One transaction."""
+    with LOCK:
+        with writing() as con:
+            cards, copies = collection.add_missing(con, req.body.get("cards"))
+        log = collection.rebuild()
+        return {"ok": True, "cards": cards, "copies": copies, "log": log, "state": collection.state()}
 
 
 @route("POST", "/api/checks")

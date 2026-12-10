@@ -3,7 +3,7 @@
 let S = null;                 // server state
 let draft = {};               // code -> count (packs and prebuilts)
 const saved = {};             // code -> count as on disk
-let sdraft = {}, ssaved = {}; // title -> singles added by hand (negative: lost or traded)
+let sdraft = {}, ssaved = {}; // title -> copies manually added with no set (negative: manually removed)
 let CARDLIST = null;          // every card title, for the singles search
 
 
@@ -12,7 +12,7 @@ function load(state) {
   S = state;
   for (const p of [...S.packs, ...S.prebuilts]) saved[p.code] = p.owned;
   draft = { ...saved };
-  ssaved = Object.fromEntries((S.adjustments || []).map((r) => [r.title, +r.copies]));
+  ssaved = Object.fromEntries((S.adjustments || []).filter((r) => !r.set).map((r) => [r.title, +r.copies]));   // a set's: kept as they are
   sdraft = { ...ssaved };
   $("count").textContent = `${nCards(S.summary.titles)} · ${nCopies(S.summary.cards)}`;
   render(); renderSingles(); dirty();
@@ -654,7 +654,7 @@ function singleRow(t) {
 function renderSingles() {
   if (!CARDLIST || !CARDLIST.length) { $("mysingles").innerHTML = `<h2>Your singles</h2><div class="pack"><span class="ev">Loading cards…</span></div>`; return; }
   // hand-added, found by the photos outside any set, or seen more often than the sets explain
-  const mine = [...new Set([...Object.keys({ ...ssaved, ...sdraft }).filter((t) => sdraft[t] || ssaved[t]),
+  const mine = [...new Set([...Object.keys({ ...ssaved, ...sdraft }).filter((t) => sdraft[t] || ssaved[t]), ...((S && S.adjustments) || []).map((r) => r.title),
     ...CARDLIST.filter((c) => c.sources.split(" ").includes("single") || c.seen > c.owned - (ssaved[c.title] || 0)).map((c) => c.title)])].sort();
   $("mysingles").innerHTML = `<h2>Your singles <span class="n">${mine.length ? `${mine.length} card${mine.length > 1 ? "s" : ""}` : ""}</span></h2>` +
     (mine.length ? mine.map(singleRow).join("") : `<div class="pack"><span class="ev">None yet. Find a card below and press +.</span></div>`);
