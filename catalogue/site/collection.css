@@ -97,6 +97,19 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 /* ---------- singles view ---------- */
 .pack .own { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 .step b.neg { color: var(--warn-ink); }
+/* ---------- sets in your photos: a row per set; a set with missing cards opens to list them ---------- */
+.fset + .fset { border-top: 1px solid var(--line); }
+.fsets .pack .boxes { margin-left: 6px; color: var(--muted); }
+.fsets .pack .ev.err { color: var(--warn-ink); }
+.fsets .state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.fsets button.pack { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fsets button.pack:hover { background: var(--bg); }
+.fsets .chev { width: 12px; color: var(--muted); text-align: center; transition: transform .15s; }
+.fsets button.pack[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.fsets .state .pill.done { margin-right: 18px; }   /* level with the pills that have an arrow */
+.miss { list-style: none; margin: 0; padding: 2px 14px 10px 28px; columns: 3 200px; column-gap: 24px; font-size: 13px; }
+.miss li { padding: 2px 0; break-inside: avoid; }
+.miss .x { color: var(--muted); font-variant-numeric: tabular-nums; }
 /* ---------- set checks (My sets) ---------- */
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 dialog.sets { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--line); border-radius: 12px;

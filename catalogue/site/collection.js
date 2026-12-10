@@ -166,7 +166,7 @@ function render() {
 
 function dirty(msg, cls) {
   const n = allChanges(), ns = schanges().length, np = changes().length;
-  $("bar").hidden = view() === "batch" || (view() === "add" && !n);
+  $("bar").hidden = view() === "batch" || ((view() === "add" || view() === "found") && !n);
   $("dirtydot").hidden = !np; $("dirtydot").textContent = np;
   $("sdirtydot").hidden = !ns; $("sdirtydot").textContent = ns;
   $("save").disabled = $("discard").disabled = !n;
@@ -210,16 +210,18 @@ $("save").onclick = async () => {
 
 /* ---------- views ---------- */
 const view = () => (location.hash === "#add" || location.hash === "#add/history" ? "add" : location.hash === "#singles" ? "singles"
-  : location.hash.startsWith("#batch/") ? "batch" : "sets");
+  : location.hash === "#found" ? "found" : location.hash.startsWith("#batch/") ? "batch" : "sets");
 function showView() {
   const v = view();
   $("view-sets").hidden = v !== "sets"; $("view-add").hidden = v !== "add"; $("view-singles").hidden = v !== "singles";
+  $("view-found").hidden = v !== "found";
   $("view-batch").hidden = $("bbar").hidden = v !== "batch";
   document.querySelector("main").classList.toggle("wide", v === "batch");
   const sub = location.hash === "#add/history" ? "history" : "new";   // Add cards' tabs
   $("add-new").hidden = sub !== "new"; $("add-history").hidden = sub !== "history";
   document.querySelectorAll("#addtabs a").forEach((a) => a.classList.toggle("on", a.dataset.sub === sub));
   if (v === "singles") loadCards();
+  if (v === "found") loadFound();
   if (v === "batch") { loadCards(); showReview(decodeURIComponent(location.hash.slice(7).split("/")[0])); }
   document.querySelectorAll("#views a").forEach((a) => a.classList.toggle("on", a.dataset.view === (v === "batch" ? "add" : v)));
   if (S) dirty();
@@ -646,6 +648,33 @@ $("view-singles").addEventListener("click", (e) => {
   const t = b.closest(".pack").dataset.t;
   sdraft[t] = Math.max(-9, Math.min(9, (sdraft[t] || 0) + +b.dataset.d));
   renderSingles(); dirty();
+});
+
+/* ---------- sets in your photos: the sets worked out from the counted cards (api/sets/recognised), read only ---------- */
+async function loadFound() {
+  const el = $("fsets");
+  if (!el.innerHTML) el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev">Loading…</span></div></div>`;
+  const r = await api("api/sets/recognised").catch((err) => ({ error: err.message }));
+  if (view() !== "found") return;
+  if (r.error) { el.innerHTML = `<h2>Sets in your photos</h2><div class="fset"><div class="pack"><span class="ev err">Couldn't load the sets: ${esc(r.error)}</span></div></div>`; return; }
+  const tip = `<button type="button" class="tip" popovertarget="tip_found" aria-label="About sets in your photos">?</button>`;
+  const empty = !r.pockets ? "No cards from your photos are counted yet." : !r.sets.length ? "No sets in your photos yet." : "";
+  el.innerHTML = `<h2><span>${r.sets.length ? `${nOf(r.sets.length, "set")} in your photos` : "Sets in your photos"}${tip}</span></h2>` +
+    (empty ? `<div class="fset"><div class="pack"><span class="ev">${empty}</span></div></div>` : r.sets.map(foundRow).join(""));
+}
+function foundRow(s) {
+  const head = `<span><span class="name">${esc(s.name)}</span>${s.count > 1 ? `<span class="boxes">×${s.count}</span>` : ""}
+      <span class="ev">${s.copies_seen} of ${s.copies_full} cards</span></span>
+    <span class="yr">${(s.date || "").slice(0, 4)}</span>`;
+  if (!s.missing_copies) return `<div class="fset"><div class="pack">${head}<span class="state"><span class="pill done">complete</span></span></div></div>`;
+  return `<div class="fset"><button type="button" class="pack" aria-expanded="false">${head}
+    <span class="state"><span class="pill warn">${s.missing_copies} missing</span><span class="chev" aria-hidden="true">›</span></span></button>
+    <ul class="miss" hidden>${s.missing.map((m) => `<li>${esc(m.title)} <span class="x">×${m.copies}</span></li>`).join("")}</ul></div>`;
+}
+$("fsets").addEventListener("click", (e) => {   // a set with missing cards: its list opens under it
+  const b = e.target.closest("button.pack"); if (!b) return;
+  const open = b.getAttribute("aria-expanded") !== "true";
+  b.setAttribute("aria-expanded", open); b.nextElementSibling.hidden = !open;
 });
 
 /* ---------- the Review screen: Photos (each photo with what was read on it) and Cards (the counts) ---------- */

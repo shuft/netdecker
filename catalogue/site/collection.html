@@ -21,6 +21,7 @@
 </header>
 <nav class="views" id="views" hidden>
   <a href="#sets" data-view="sets">My sets<span class="dot" id="dirtydot" hidden></span></a>
+  <a href="#found" data-view="found">Sets in your photos</a>
   <a href="#singles" data-view="singles">Singles<span class="dot" id="sdirtydot" hidden></span></a>
   <a href="#add" data-view="add">Add cards</a>
 </nav>
@@ -58,6 +59,11 @@
       <div class="msgline lead" id="histmsg"></div>
       <div class="cards" id="batches"></div>
     </div>
+  </div>
+  <div id="view-found" hidden>
+    <section class="fsets" id="fsets"></section>
+    <div popover id="tip_found" class="tipbox">The sets are worked out from the cards in your photos, and a set's missing
+      cards are the ones your photos don't show.</div>
   </div>
   <div id="view-singles" hidden>
     <p class="aside intro">Cards you own that didn't come in a set you own, such as cards you bought or
