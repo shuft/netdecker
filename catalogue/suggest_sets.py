@@ -29,8 +29,8 @@ recognise(con, batch=None): the sets the photos show, from the photos alone (the
      pack's titles. One or two titles of a pack are singles, not a set.
   3. How many: for each settled title of the set, copies seen / copies in one box; the median, rounded, at least 1.
      The median ignores a few titles with extra singles or lost copies.
-  4. Unsettled pockets (a title printed in several packs, its printing not read) are then counted in one of those
-     packs: a recognised set with room for them (fewer seen than its boxes hold) first, then a recognised set, then
+  4. Unsettled pockets (a title printed in several packs, its printing not read) are then counted, whole, in one of
+     those packs: a recognised set with room for all its copies (its boxes hold them) first, then a recognised set, then
      the pack with most settled titles, then the oldest printing. They are listed (unsettled) to settle on the Review
      screen.
   5. Each set: the copies its boxes hold, those seen, and the missing cards (holds - seen, per title, when > 0).
@@ -173,8 +173,9 @@ def recognise(con, batch=None):
         total[p].update(seen)
     for r in sorted(unsettled, key=lambda r: (r["title"], r["batch"], r["photo"], r["pos"])):
         t = r["title"]
-        r["counted_in"] = min(title_packs[t], key=lambda p: (
-            not (p in count and total[p][t] < count[p] * box[p][t]), p not in count, -len(settled.get(p, ())), age(p)))
+        r["counted_in"] = min(title_packs[t], key=lambda p: (  # room for all its copies: one pocket isn't split
+            not (p in count and total[p][t] + r["copies"] <= count[p] * box[p][t]), p not in count,
+            -len(settled.get(p, ())), age(p)))
         total[r["counted_in"]][t] += r["copies"]
         guessed[r["counted_in"]][t] += r["copies"]
 
@@ -204,7 +205,7 @@ def recognise(con, batch=None):
             "unique_titles": sum(1 for t, k in seen.items() if k and title_packs[t] == {p}),
             "copies_full": sum(box[p].values()) * n, "copies_seen": held,
             "missing_copies": sum(m["copies"] for m in missing), "missing": missing,
-            "_order": (cy.get("position", 999), pk.get("position", 999), p)})
+            "_order": (cy.get("position") or 999, pk.get("position") or 999, p)})
     sets.sort(key=lambda s: s.pop("_order"))
     return {
         "batch": batch, "pockets": len(pockets), "copies": sum(r["copies"] for r in pockets),
@@ -239,7 +240,13 @@ def print_recognised(r):
 if __name__ == "__main__":
     if "--photos" in sys.argv:
         args = [a for a in sys.argv[1:] if not a.startswith("--")]
-        r = recognise(db.read_only(), args[0] if args else None)
+        try:
+            con = db.read_only()
+        except (OSError, RuntimeError) as e:
+            sys.exit(f"suggest_sets.py: {e}")
+        if args and not con.execute("SELECT 1 FROM batches WHERE slug = ?", (args[0],)).fetchone():
+            sys.exit(f"suggest_sets.py: no batch {args[0]!r} in {db.DB}")
+        r = recognise(con, args[0] if args else None)
         if "--json" in sys.argv:
             print(json.dumps(r, indent=1, ensure_ascii=False))
         else:

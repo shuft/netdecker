@@ -3,6 +3,7 @@ printing isn't known counted in a pack the photos support, which packs make a se
 cards, the singles; and that it only reads. On the test card data: Wyrm is printed only in core, Wotan only in st."""
 import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 import support
 import db, nrdb, suggest_sets
@@ -105,6 +106,26 @@ class RecogniseTest(unittest.TestCase):
         self.assertEqual([u["counted_in"] for u in r["unsettled"]], ["core2"])
         self.assertEqual(r["singles"], [])
 
+    def test_a_pocket_goes_where_there_is_room_for_all_its_copies(self):
+        self.batch("b1", [("Wyrm", None, None), ("Corroder", "core", None), ("Diesel", "core", None),
+                          ("Snare!", "core", None), ("Hedge Fund", "core", None),  # core: room for 2 more Hedge Fund
+                          ("Ice Wall", "core2", None), ("Enigma", "core2", None), ("Sure Gamble", "core2", None),
+                          ("Hedge Fund", None, 3)])  # 3 behind one front: core2, the set with room for all 3
+        r = suggest_sets.recognise(self.con)
+        self.assertEqual(list(self.sets(r)), ["core", "core2"])
+        self.assertEqual([(u["counted_in"], u["copies"]) for u in r["unsettled"]], [("core2", 3)])
+        self.assertEqual(r["singles"], [])
+
+    def test_a_set_or_cycle_with_no_position_is_listed_last(self):
+        packs = [{**p, "position": None} if p["code"] == "core" else p for p in nrdb.packs()]
+        cycles = [{**c, "position": None} if c["code"] == "core" else c for c in nrdb.cycles()]
+        self.batch("b1", [("Wyrm", None, None), ("Corroder", "core", None), ("Diesel", "core", None),
+                          ("Snare!", "core", None), ("Ice Wall", "core2", None), ("Enigma", "core2", None),
+                          ("Sure Gamble", "core2", None)])
+        with mock.patch.object(nrdb, "packs", return_value=packs), mock.patch.object(nrdb, "cycles", return_value=cycles):
+            r = suggest_sets.recognise(self.con)
+        self.assertEqual(list(self.sets(r)), ["core2", "core"])
+
     def test_more_unsettled_copies_than_the_sets_hold_are_singles(self):
         self.batch("b1", [("Wyrm", None, None), ("Corroder", "core", None), ("Diesel", "core", None),
                           ("Snare!", "core", None), ("Hedge Fund", None, 4)])
@@ -143,6 +164,49 @@ class RecogniseTest(unittest.TestCase):
             ro.close()
         with self.assertRaises(FileNotFoundError):
             db.read_only(self.path.with_name("none.db"))
+
+    def set_schema(self, version):
+        with self.con:
+            self.con.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(version),))
+
+    def test_another_schema_version_is_refused(self):
+        env = {**os.environ, "NETDECKER_DB": str(self.path)}
+        run = [sys.executable, "-I", str(support.CAT / "suggest_sets.py"), "--photos"]
+        for version, words in ((db.SCHEMA_VERSION - 1, "from an older Netdecker"),
+                               (db.SCHEMA_VERSION + 1, "from a newer Netdecker")):
+            self.set_schema(version)
+            with self.assertRaisesRegex(RuntimeError, words):
+                db.read_only(self.path)
+            out = subprocess.run(run, env=env, capture_output=True, text=True)
+            self.assertEqual((out.returncode, out.stdout), (1, ""))
+            self.assertIn(words, out.stderr)
+            self.assertNotIn("Traceback", out.stderr)
+        self.set_schema(db.SCHEMA_VERSION)
+        db.read_only(self.path).close()
+
+    def test_a_copy_in_a_folder_it_cant_write_to(self):
+        self.batch("b1", [("Wotan", None, None)])
+        want = suggest_sets.recognise(self.con)
+        self.con.close()  # the last connection: the -wal and -shm files go
+        folder = self.path.parent
+        self.assertEqual(sorted(f.name for f in folder.iterdir()), ["t.db"])
+        folder.chmod(0o555)
+        try:
+            ro = db.read_only(self.path)
+            self.assertEqual(suggest_sets.recognise(ro), want)
+            ro.close()
+        finally:
+            folder.chmod(0o755)
+        self.con = db.connect(self.path)
+
+    def test_a_batch_it_doesnt_have_is_an_error(self):
+        self.batch("b1", [("Wotan", None, None)])
+        env = {**os.environ, "NETDECKER_DB": str(self.path)}
+        out = subprocess.run([sys.executable, "-I", str(support.CAT / "suggest_sets.py"), "--photos", "nope"], env=env,
+                             capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertIn("no batch 'nope'", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
 
     def test_by_hand(self):
         self.batch("b1", [("Wyrm", None, None), ("Corroder", "core", None), ("Diesel", "core", None),
