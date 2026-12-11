@@ -37,7 +37,9 @@ In the database (the state you own):
   products_before, set_checks_before
                the sets and set checks the switch to photos first moved out (schema 7: switch.py), each with
                moved_at; kept for the record, and copied back when one is restored
-  assembled    decks you've built from your cards (their cards are in use)
+  assembled    decks you've built from your cards (their cards are in use). out_of_binders: 1 when the deck's cards
+               are out of the binders: they count as unseen copies, on top of the photos' (pool.py), until the deck is
+               taken apart (its row deleted)
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults),
                and switch_dismissed: when the notice about the switch was dismissed
   meta         schema_version; switch: what the switch to photos first moved, and the cards whose copies it dropped
@@ -61,8 +63,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 7  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
-#                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py)
+SCHEMA_VERSION = 8  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
+#                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py);
+#                     8: assembled.out_of_binders
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -123,7 +126,10 @@ CREATE TABLE IF NOT EXISTS set_checks_before (
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   moved_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assembled (
+  deck_id INTEGER PRIMARY KEY,
+  assembled_at TEXT NOT NULL,
+  out_of_binders INTEGER NOT NULL DEFAULT 0 CHECK (out_of_binders IN (0, 1)));
 CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS batch_photos (
@@ -242,7 +248,9 @@ def upgrade(con, path=None):
                                ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
                                ("batches", "pocket_cards",
                                 "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)"),
-                               ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)")):
+                               ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)"),
+                               ("assembled", "out_of_binders",
+                                "out_of_binders INTEGER NOT NULL DEFAULT 0 CHECK (out_of_binders IN (0, 1))")):
         if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             try:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
@@ -576,7 +584,8 @@ def report(con):
     print(f"collection: {sum(r['copies'] for r in coll.values())} cards in {sum(r['pockets'] for r in coll.values())} "
           f"pockets, {len(coll)} titles, {sum(1 for r in coll.values() if r['check'])} to check")
     print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards (the binders, plus the manually "
-          f"added sets and cards); not in the binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
+          f"added sets and cards, and the assembled decks' cards out of the binders); not in the binders: "
+          f"{len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
 
 
 def export(con, out):
