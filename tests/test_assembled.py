@@ -243,6 +243,19 @@ class OutOfBindersTest(unittest.TestCase):
         self.assertEqual({t: built["cards"][t]["owned"] for t in BUILT}, BUILT)  # what the page reserves from
         self.assertEqual(built["cards"]["Hedge Fund"]["binders"], "")  # not in a binder
 
+    def test_an_assembled_deck_is_in_the_deck_data_however_short(self):
+        self.again({})  # nothing in the binders: both decks far short
+
+        def listed():
+            js = decks.build(self.con)["js"].decode()
+            return {d["id"]: d["missing"] for d in json.loads(js[js.index("window.DECKS = ") + 15:-2])}
+        self.assertEqual(listed(), {})
+        collection.set_assembled({"id": 202, "on": True})
+        self.assertEqual(listed(), {202: 6})  # its cards look missing: still there, to tick
+        self.tick(True, 202)
+        self.assertEqual(listed(), {202: 0})
+        self.assertEqual(sorted(decks.build(self.con)["cards"]), sorted(OTHER))
+
 
 class OutOfBindersApiTest(unittest.TestCase):
     """The API, on the test card data's decklists: 101 is a corp deck (3 Hedge Fund among its 15 cards)."""

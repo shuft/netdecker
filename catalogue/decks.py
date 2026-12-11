@@ -13,7 +13,8 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                                           manually added set, or manually added), text, image code
                                    DECKS  published lists (both sides) you can build or are at most max_missing cards
                                           short of (default 3: the most-wanted view looks one card further than the
-                                          deck filters), best score first
+                                          deck filters), and every assembled deck however short, best score
+                                          first
                            cards   CARDS as a dict (fetch_images.py wants its codes)
                            sides   {side: [buildable, near-miss]}; scanned: decklists read
 summary(result)          those counts in one line
@@ -189,6 +190,13 @@ def build(con, max_missing=3):
 
     # cards short of each (title, copies) pair; a list is short the sum over its pairs
     have = {t: int(p["copies"]) for t, p in pool.items()}
+    # the assembled decks, however short: the Decks page lists them (and their cards out of the binders) from here
+    assembled = set()
+    for (i,) in con.execute("SELECT deck_id FROM assembled"):
+        try:
+            assembled.add(ix.deck_id.index(i))
+        except ValueError:  # not in the decklists
+            pass
     short = [max(0, q - have.get(t, 0)) for t, q in zip(ix.pair_title, ix.pair_copies)]
     titles, pair_json, ids, starts = ix.pair_title, ix.pair_json, ix.ids, ix.starts
     decks, used, sides, side_json = [], set(pool), defaultdict(lambda: [0, 0]), {}
@@ -196,7 +204,7 @@ def build(con, max_missing=3):
     for g in range(len(ix.tail)):
         lst = ids[starts[g]:starts[g + 1]]
         missing = sum(map(short.__getitem__, lst))
-        if missing > max_missing:
+        if missing > max_missing and g not in assembled:
             continue
         ip = ix.ident[g]
         side = rep[titles[ip]]["side_code"]
