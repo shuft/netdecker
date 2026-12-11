@@ -103,7 +103,7 @@ function renderAssembledTab() {
   const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
     .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
   $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
-      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Frees this deck's cards for other decks.">Deconstruct</button>`)).join("")).join("")
+      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Deconstruct frees this deck's cards for other decks.">Deconstruct</button>`)).join("")).join("")
     : `<div class="empty">No decks constructed yet. When you build a deck for real, open it and press “Construct”.
         The deck's cards are then set aside, and other decks are checked without them.</div>`;
   $("more").hidden = true;
@@ -273,8 +273,8 @@ function renderWanted() {
   $("count").textContent = `${near.toLocaleString()} ${state.side} decks you're a few cards short of`;
   const top = Math.max(1, ...picks.map((p) => p.unlocked.length));
   let total = 0;
-  putHTML($("list"), picks.length ? `<p class="wsum">You can build <b>${now.toLocaleString()}</b> of the ${state.side} decks the filters allow now.
-      The cards below are in the best order to get them: each card shows how many more decks it would let you build, counting the cards above it as already got.</p>` +
+  putHTML($("list"), picks.length ? `<p class="wsum">You can build <b>${now.toLocaleString()}</b> of the ${state.side} decks shown now.
+      Get the cards below in this order: each card shows how many more decks it lets you build, counting the cards above it.</p>` +
     picks.map((p, i) => {
       total += p.unlocked.length;
       const c = CARDS[p.t] || { faction: "", owned: 0, printed: [] };
