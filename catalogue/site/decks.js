@@ -4,7 +4,7 @@ if (!window.DECKS) {
   document.getElementById("offline").hidden = false;
   document.querySelector(".layout").hidden = true;
   if (location.protocol !== "file:") document.getElementById("offline").innerHTML =
-    `<h2>The deck data didn't load</h2><p>The server couldn't build it: <a href="api/decks.js">api/decks.js</a> says why.</p>`;
+    `<h2>The deck data didn't load</h2><p>The server couldn't build the deck data: <a href="api/decks.js">api/decks.js</a> says why.</p>`;
   throw new Error("no deck data");
 }
 const FACTION_NAMES = {
@@ -103,9 +103,9 @@ function renderAssembledTab() {
   const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
     .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
   $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
-      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Its cards become free for other decks">Deconstruct</button>`)).join("")).join("")
+      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Frees this deck's cards for other decks.">Deconstruct</button>`)).join("")).join("")
     : `<div class="empty">No decks constructed yet. When you build a deck for real, open it and press “Construct”.
-        Its cards are then set aside, and other decks are checked without them.</div>`;
+        The deck's cards are then set aside, and other decks are checked without them.</div>`;
   $("more").hidden = true;
 }
 function renderFree() {
@@ -113,7 +113,7 @@ function renderFree() {
   for (const b of $("freeasm").children) b.classList.toggle("on", b.dataset.v === (state.freeAsm ? "1" : "0"));
   $("freehint").textContent = state.freeAsm
     ? "Most wanted treats your constructed decks as deconstructed, so their cards are free to use."
-    : "Most wanted leaves your constructed decks as they are. Their cards are in use, so it may suggest buying second copies.";
+    : "Most wanted leaves your constructed decks as they are. A constructed deck's cards are in use, so Most wanted may suggest buying second copies.";
 }
 $("freeasm").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -273,8 +273,8 @@ function renderWanted() {
   $("count").textContent = `${near.toLocaleString()} ${state.side} decks you're a few cards short of`;
   const top = Math.max(1, ...picks.map((p) => p.unlocked.length));
   let total = 0;
-  putHTML($("list"), picks.length ? `<p class="wsum">You can build <b>${now.toLocaleString()}</b> of these ${state.side} decks now.
-      The cards below are in the best order to get them: each shows how many more decks it would let you build, counting the cards above it as already got.</p>` +
+  putHTML($("list"), picks.length ? `<p class="wsum">You can build <b>${now.toLocaleString()}</b> of the ${state.side} decks the filters allow now.
+      The cards below are in the best order to get them: each card shows how many more decks it would let you build, counting the cards above it as already got.</p>` +
     picks.map((p, i) => {
       total += p.unlocked.length;
       const c = CARDS[p.t] || { faction: "", owned: 0, printed: [] };
@@ -299,7 +299,7 @@ function renderWanted() {
     el.insertAdjacentHTML("beforeend", `<div class="unlocks">${c ? `<img src="${IMG(c)}" alt="">` : "<span></span>"}<div>
       ${c && c.printed ? `<div class="meta">Printed in ${esc(c.printed.join(", "))}</div>` : ""}
       ${p.unlocked.length ? `<div class="meta wlead">Completes:</div>${list}${p.unlocked.length > 12 ? `<div class="meta">and ${p.unlocked.length - 12} more</div>` : ""}`
-        : `<div class="meta wnone">Completes nothing on its own yet: it brings several decks one card closer.</div>`}</div></div>`);
+        : `<div class="meta wnone">This card completes no deck on its own yet, but brings several decks one card closer.</div>`}</div></div>`);
   };
   $("more").hidden = picks.length < state.shown;
 }
@@ -402,9 +402,9 @@ function openDeck(id, tab = "cards") {
         <span><b>${influenceUsed(d)}</b> / ${idc.influence_limit ?? "?"} influence</span>
         ${d.side === "corp" ? `<span><b>${pts}</b> agenda points</span>` : ""}
         ${statusBadge(d)}
-        <span><button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Constructed ✓ (click to deconstruct)" : "Construct"}</button>${isAssembled(d) ? `<button
+        <span><button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Deconstruct" : "Construct"}</button>${isAssembled(d) ? `<button
           type="button" class="tip" popovertarget="tip_built" aria-label="About constructed decks">?</button></span>
-        <div popover id="tip_built" class="tipbox">Its cards keep counting while they're out of your binders.</div>` : "</span>"}
+        <div popover id="tip_built" class="tipbox">A constructed deck's cards keep counting while they're out of your binders.</div>` : "</span>"}
         <a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>
       </div>
       ${availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
