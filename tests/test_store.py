@@ -1,7 +1,7 @@
 """The collection database: made and upgraded, a reading imported (hand fixes kept, corrections flagged), a batch's
 cards per pocket and one pocket's own number, its unchecked cards, and what you own worked out from the photos, the
 manually added sets and the singles; the Sets and Singles pages' writes."""
-import csv, json, os, shutil, sqlite3, tempfile, time, unittest
+import csv, json, os, re, shutil, sqlite3, tempfile, time, unittest
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -139,8 +139,10 @@ class SchemaTest(unittest.TestCase):
 
     def test_a_schema_7_database_gets_when_its_photos_were_first_read(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "v7.db"
-        schema7 = db.SCHEMA.replace(",\n  photos_at TEXT", "")
+        schema7 = db.SCHEMA.replace(",\n  photos_at TEXT", "").replace(",\n  routed INTEGER NOT NULL DEFAULT 0", "")
+        schema7 = re.sub(r"CREATE TABLE IF NOT EXISTS assembled_route \(.*?\);", "", schema7, flags=re.S)
         self.assertNotIn("photos_at", schema7)
+        self.assertNotIn("routed", schema7)
         old = sqlite3.connect(path)
         old.executescript(schema7 + "INSERT INTO meta VALUES ('schema_version', '7');"
                           "INSERT INTO assembled VALUES (101, '2026-01-01T10:00:00');"
@@ -158,8 +160,9 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(db.rows(con, "SELECT slug, photos_at FROM batches ORDER BY slug"), [
             {"slug": "b1", "photos_at": "2026-02-01T10:00:00"}, {"slug": "b2", "photos_at": "2026-03-02T10:00:00"},
             {"slug": "b3", "photos_at": None}])
-        self.assertEqual(db.rows(con, "SELECT * FROM assembled"),  # constructed then: counts from then (pool.py)
-                         [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00"}])
+        self.assertEqual(db.rows(con, "SELECT * FROM assembled"),  # constructed then: counts from then (pool.py), and
+                         [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00", "routed": 0}])  # its route to save
+        self.assertEqual(db.rows(con, "SELECT * FROM assembled_route"), [])
         db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
         self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 2)
         fresh = fresh_db()  # a new database has it from the start

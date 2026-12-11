@@ -154,6 +154,7 @@ class RouteTest(unittest.TestCase):
         rows = [tuple(r) for r in self.con.execute("SELECT deck_id, batch, photo, pos, title, copies FROM assembled_route")]
         self.assertEqual(rows, [(201, "blue", "P1", "r1c1", "Hedge Fund", 1), (201, "blue", "P1", "r1c2", "Ice Wall", 1),
                                 (201, "blue", "P1", "r1c3", "Hedge Fund", 1)])
+        self.assertEqual(self.con.execute("SELECT routed FROM assembled").fetchone()[0], 1)
         self.binder("red", [["Hedge Fund", "Hedge Fund", "Ice Wall"]])  # a better route now: the saved one stays
         j = self.pull(201)
         self.assertTrue(j["saved"])
@@ -193,13 +194,49 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("Jinteki: Personal Evolution", json.dumps(self.pull(201)))
         self.assertEqual(collection.owned_cards(), before)
 
+    def test_every_copy_the_deck_needs_in_one_place(self):
+        """Three Hedge Fund in the binders, two of them in the other deck; an Ice Wall manually added."""
+        self.binder("blue", [["Hedge Fund", "Hedge Fund", "Hedge Fund"]])
+        with self.con:
+            collection.write_singles(self.con, {"Ice Wall": 1})
+        self.construct(202)
+        j = self.pull(201)
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1]]}})
+        self.assertEqual(j["elsewhere"], [["Ice Wall", 1]])
+        self.assertEqual(j["missing"], [{"title": "Hedge Fund", "copies": 1, "unowned": 0, "in_use": ["Other deck"]}])
+        k = self.pull(202)  # constructed: its saved route; its Enigma, never photographed, counts as owned (pool.py)
+        self.assertEqual((k["elsewhere"], k["missing"]), ([["Enigma", 1]], []))
+        for deck, need in ((201, {"Hedge Fund": 2, "Ice Wall": 1}), (202, {"Hedge Fund": 2, "Enigma": 1})):
+            j, got = self.pull(deck), {}
+            for t, n in [c for b in j["binders"] for p in b["pages"] for c in p["cards"]] + j["elsewhere"] + \
+                    [[m["title"], m["copies"]] for m in j["missing"]]:
+                got[t] = got.get(t, 0) + n
+            self.assertEqual(got, need)
+
+    def test_decks_constructed_before_routes_get_theirs_on_first_use(self):
+        """Constructed in January and February, before routes were saved; red read in between."""
+        self.binder("blue", [["Hedge Fund", "Enigma", "Hedge Fund"]])
+        self.binder("red", [["Hedge Fund", "Hedge Fund", "Ice Wall"]], at="2026-01-15T10:00:00")
+        with self.con:
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (202, '2026-02-01T10:00:00'), "
+                             "(201, '2026-01-01T10:00:00')")
+        self.assertTrue(pull.unrouted(self.con))
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 2]]}})  # only what was read by then
+        self.assertEqual(self.places(202), {"Red": {1: [["Hedge Fund", 2]]}, "Blue": {1: [["Enigma", 1]]}})
+        self.assertEqual([tuple(r) for r in self.con.execute("SELECT deck_id, routed FROM assembled ORDER BY deck_id")],
+                         [(201, 1), (202, 1)])
+        self.assertFalse(pull.unrouted(self.con))
+        rows = self.con.execute("SELECT deck_id, batch, pos FROM assembled_route ORDER BY rowid").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [(201, "blue", "r1c1"), (201, "blue", "r1c3"),
+                                                    (202, "red", "r1c1"), (202, "red", "r1c2"), (202, "blue", "r1c2")])
+
     def test_a_deck_the_decklists_dont_have(self):
         with self.assertRaises(collection.NotFound):
             self.pull(999)
 
 
 class PullApiTest(unittest.TestCase):
-    """The API, on the test card data's decklists: 101 is a corp deck. No binders, so an empty route."""
+    """The API, on the test card data's decklists: 101 is a corp deck. Nothing owned, so every card missing."""
 
     @classmethod
     def setUpClass(cls):
@@ -211,9 +248,12 @@ class PullApiTest(unittest.TestCase):
 
     def test_the_pull_list(self):
         s = self.srv
-        self.assertEqual(s.ok("GET", "/api/pull/101"), {"deck": 101, "saved": False, "binders": []})
+        j = s.ok("GET", "/api/pull/101")
+        self.assertEqual((j["deck"], j["saved"], j["binders"], j["elsewhere"]), (101, False, [], []))
+        self.assertEqual(sum(m["copies"] for m in j["missing"]), 14)  # its 15 cards but the identity: none owned
+        self.assertIn({"title": "Hedge Fund", "copies": 3, "unowned": 3, "in_use": []}, j["missing"])
         s.ok("POST", "/api/assembled", {"id": 101, "on": True})
-        self.assertEqual(s.ok("GET", "/api/pull/101"), {"deck": 101, "saved": True, "binders": []})
+        self.assertTrue(s.ok("GET", "/api/pull/101")["saved"])
         s.ok("POST", "/api/assembled", {"id": 101, "on": False})
         self.assertEqual(s.get("/api/pull/999")[0], 404)
         self.assertEqual(s.get("/api/pull/abc")[0], 404)

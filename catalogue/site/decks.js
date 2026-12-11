@@ -62,7 +62,7 @@ function reloadDecks() {
     s.src = `api/decks.js?${Date.now()}`;
     s.onload = () => {
       s.remove();
-      DECK_BY_ID.clear(); routes.clear();
+      DECK_BY_ID.clear(); pulls.clear();
       for (const d of DECKS) DECK_BY_ID.set(d.id, d);
       assembled = assembled.filter((id) => DECK_BY_ID.has(id));
       recompute(); renderAssembled(); refresh(true);
@@ -122,7 +122,7 @@ $("freeasm").addEventListener("click", (e) => {
   renderFree(); refresh(true);
 });
 function setAssembled(id, on) {
-  routes.clear();
+  pulls.clear();
   assembled = on ? [...new Set([...assembled, id])] : assembled.filter((x) => x !== id);
   localStorage.setItem("assembled", JSON.stringify(assembled));
   recompute(); renderAssembled(); refresh(true);
@@ -361,15 +361,13 @@ function where(t, q, d) {
   return { key: "zx-elsewhere", label: "not in your binders" };   // owned: in a manually added set, or manually added
 }
 
-function line(t, q, d, show) {   // show: "where" (its binders) or "owned" (copies owned)
+function line(t, q, d, w = where(t, q, d)) {   // w: what the right says ({label, short}): its binders, by default
   const c = CARDS[t] || { faction: "", inf: 0, owned: 0 };
   const off = c.faction !== factionOf(d) && !String(c.faction).startsWith("neutral") ? c.inf * q : 0;
-  const w = where(t, q, d);
-  const right = w.short || show === "where" ? w.label : `own ${c.owned}`;
   return `<div class="line${w.short ? " short" : ""}" data-t="${esc(t)}">
     <span class="q">${q}×</span>
     <span>${esc(t)}${off ? `<span class="pips">${"●".repeat(Math.min(off, 15))}</span>` : ""}</span>
-    <span class="where">${esc(right)}</span></div>`;
+    <span class="where">${esc(w.label)}</span></div>`;
 }
 
 function cardsTab(d) {
@@ -377,46 +375,37 @@ function cardsTab(d) {
   for (const [t, q] of d.cards) (groups[CARDS[t] ? CARDS[t].type : "other"] ||= []).push([t, q]);
   return TYPE_ORDER.concat(Object.keys(groups).filter((k) => !TYPE_ORDER.includes(k)))
     .filter((k) => groups[k]).map((k) => `<div class="group"><h3>${TYPE_NAMES[k] || k} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
-      ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "where")).join("")}</div>`).join("");
+      ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d)).join("")}</div>`).join("");
 }
 
-// The Pull list: the route through the binders, one place to take each copy from (the server's /api/pull: binder,
-// then page), then the cards not in your binders, then those missing. Until the route comes (or if it can't), the
-// binders' cards are listed under their first binder.
-const routes = new Map();   // deck id -> its route, or null while it's on its way
-function route(d) {
-  if (!routes.has(d.id)) {
-    routes.set(d.id, null);
-    api(`api/pull/${d.id}`).then((r) => {
-      routes.set(d.id, r);
+// The Pull list, as the server works it out (api/pull): the route through the binders, one place to take each copy
+// from (binder, then page), then the copies not in your binders, then those missing. The page only draws it.
+const pulls = new Map();   // deck id -> its Pull list, null while it's on its way, or {error}
+function pullOf(d) {
+  if (!pulls.has(d.id)) {
+    pulls.set(d.id, null);
+    api(`api/pull/${d.id}`).then((r) => r, (e) => ({ error: e.message })).then((r) => {
+      pulls.set(d.id, r);
       if (shown && shown.id === d.id && shown.tab === "pull" && !$("drawer").hidden) openDeck(d.id, "pull");
-    }).catch(() => {});
+    });
   }
-  return routes.get(d.id);
+  return pulls.get(d.id);
 }
 
 function pullTab(d) {
-  const r = route(d), groups = {}, left = {};
-  for (const [t, q] of d.cards) {
-    const k = where(t, q, d).key;
-    if (k === "zz-short" || !r) (groups[k] ||= []).push([t, q]);
-    else left[t] = q;
-  }
-  const binders = [];
-  for (const b of r ? r.binders : []) {   // only what the deck still needs: a card in it once, its copies adding up
-    const pages = b.pages.map((p) => ({ page: p.page, cards: p.cards.map(([t, n]) => [t, Math.min(n, left[t] || 0)])
-      .map(([t, n]) => (left[t] = (left[t] || 0) - n, [t, n])).filter(([, n]) => n > 0) })).filter((p) => p.cards.length);
-    if (pages.length) binders.push({ name: b.name, pages });
-  }
-  for (const [t, q] of Object.entries(left)) if (q > 0) (groups["zx-elsewhere"] ||= []).push([t, q]);
-  const label = (k) => k === "zx-elsewhere" ? "Not in your binders" : k === "zz-short" ? "Missing, or in a constructed deck" : BINDER(k);
+  const r = pullOf(d);
+  if (!r) return "";
+  if (r.error) return `<div class="missing">${esc(r.error)}</div>`;
   const copies = (xs) => xs.reduce((n, [, q]) => n + q, 0);
-  return binders.map((b) => `<div class="group"><h3>${esc(b.name)} (${copies(b.pages.flatMap((p) => p.cards))})</h3>
-    ${b.pages.map((p) => `<div class="pline"><span class="pg">Page ${p.page}</span><span>${p.cards
-      .map(([t, n]) => `<span data-t="${esc(t)}">${esc(t)} ×${n}</span>`).join(" · ")}</span></div>`).join("")}</div>`).join("")
-    + Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${copies(groups[k])})</h3>
-    ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, k === "zx-elsewhere" || k === "zz-short" ? "owned" : "where"))
-      .join("")}</div>`).join("");
+  const group = (h, xs, lines) => xs.length ? `<div class="group"><h3>${esc(h)} (${copies(xs)})</h3>${lines}</div>` : "";
+  const missing = r.missing.map((m) => [m.title, m.copies, m]);
+  return r.binders.map((b) => group(b.name, b.pages.flatMap((p) => p.cards),
+    b.pages.map((p) => `<div class="pline"><span class="pg">Page ${p.page}</span><span>${p.cards
+      .map(([t, n]) => `<span data-t="${esc(t)}">${esc(t)} ×${n}</span>`).join(" · ")}</span></div>`).join(""))).join("")
+    + group("Not in your binders", r.elsewhere, r.elsewhere.map(([t, q]) => line(t, q, d, { label: `own ${(CARDS[t] || {}).owned || 0}` })).join(""))
+    + group("Missing, or in a constructed deck", missing, missing.map(([t, q, m]) => line(t, q, d, { short: true,
+      label: [m.unowned ? `${m.unowned} missing` : "", m.in_use.length ? `in use: ${[...new Set(m.in_use)].join(", ")}` : ""]
+        .filter(Boolean).join(" · ") })).join(""));
 }
 
 let shown = null;   // the deck in the drawer: {id, tab}

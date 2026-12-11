@@ -41,11 +41,12 @@ In the database (the state you own):
                moved_at; kept for the record, and copied back when one is restored
   assembled    decks you've built (constructed) from your cards, since assembled_at: their cards are out of the
                binders, so they count as unseen copies, less those the photos from before then still show (pool.py),
-               until the deck is deconstructed (its row deleted)
+               until the deck is deconstructed (its row deleted); routed: 1 once its route is saved
   assembled_route
-               where each constructed deck's cards were taken from (pull.py), saved when it was constructed: per
-               pocket (batch, photo, pos), the title and copies; deleted with the deck. Other decks' Pull lists treat
-               those copies as gone while the batch's photos are from before the deck was constructed
+               where each constructed deck's cards were taken from (pull.py), saved when it was constructed (a deck
+               constructed before schema 8: on first use, from the photos of then): per pocket (batch, photo, pos), the
+               title and copies; deleted with the deck. Other decks' Pull lists treat those copies as gone while the
+               batch's photos are from before the deck was constructed
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults),
                and switch_dismissed: when the notice about the switch was dismissed
   meta         schema_version; switch: what the switch to photos first moved, and the cards whose copies it dropped
@@ -71,7 +72,7 @@ import paths  # noqa: E402
 from paths import DB  # noqa: E402
 SCHEMA_VERSION = 8  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
 #                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py);
-#                     8: batches.photos_at, assembled_route
+#                     8: batches.photos_at, assembled_route, assembled.routed
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -133,7 +134,8 @@ CREATE TABLE IF NOT EXISTS set_checks_before (
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   moved_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL,
+  routed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS assembled_route (
   deck_id INTEGER NOT NULL REFERENCES assembled(deck_id) ON DELETE CASCADE,
   batch TEXT NOT NULL,
@@ -261,7 +263,8 @@ def upgrade(con, path=None):
                                ("batches", "pocket_cards",
                                 "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)"),
                                ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)"),
-                               ("batches", "photos_at", "photos_at TEXT")):
+                               ("batches", "photos_at", "photos_at TEXT"),
+                               ("assembled", "routed", "routed INTEGER NOT NULL DEFAULT 0")):
         if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             try:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
