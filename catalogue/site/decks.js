@@ -1,4 +1,4 @@
-/* The deck browser: All decks, Assembled and Most wanted, from window.CARDS and window.DECKS (api/decks.js,
+/* The deck browser: All decks, Constructed and Most wanted, from window.CARDS and window.DECKS (api/decks.js,
    worked out from the collection when the page asks). Uses common.js ($, esc, api). */
 if (!window.DECKS) {
   document.getElementById("offline").hidden = false;
@@ -17,9 +17,13 @@ const state = { freeAsm: localStorage.getItem("wantedFreeAssembled") === "1", si
 const factionOf = (d) => CARDS[d.identity] ? CARDS[d.identity].faction : "";
 
 function sideDecks() { return DECKS.filter((d) => d.side === state.side); }
-const modeOf = () => location.hash === "#wanted" ? "wanted" : location.hash === "#assembled" ? "assembled" : "decks";
-let mode = modeOf();   // decks (All decks), assembled, or wanted (Most wanted)
-// In Most wanted, "Take apart" plans as if the assembled decks' cards were back in the binders.
+const oldHash = () => {   // the Constructed tab's old address
+  if (location.hash === "#assembled") history.replaceState(history.state, "", "#constructed");
+};
+oldHash();
+const modeOf = () => location.hash === "#wanted" ? "wanted" : location.hash === "#constructed" ? "assembled" : "decks";
+let mode = modeOf();   // decks (All decks), assembled (Constructed: the decks built, the assembled table), or wanted
+// In Most wanted, "Deconstruct" plans as if the constructed decks' cards were back in the binders.
 const shortOf = (d) => mode === "wanted" && state.freeAsm ? d.shortOwned : d.short;
 const inScope = (d) => mode === "wanted" ? shortOf(d) > 0 : d.short <= state.miss;
 
@@ -47,11 +51,11 @@ async function syncAssembled() {
   } catch { /* no server: keep the local copy */ }
 }
 const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's list after the change
-  if (j.rebuilt) reloadDecks().catch(() => {});   // a deck's cards count while it's assembled: the copies changed
+  if (j.rebuilt) reloadDecks().catch(() => {});   // a deck's cards count while it's constructed: the copies changed
   return j.assembled;
 });
-/* The deck data again, after the copies owned changed (a deck assembled or taken apart): CARDS and DECKS replaced, the
-   assembled decks' cards set aside again, and the page drawn again. */
+/* The deck data again, after the copies owned changed (a deck constructed or deconstructed): CARDS and DECKS replaced,
+   the constructed decks' cards set aside again, and the page drawn again. */
 function reloadDecks() {
   return new Promise((done, fail) => {
     const s = document.createElement("script");
@@ -95,12 +99,12 @@ function renderAssembled() {   // the tab's count, and Most wanted's choice (the
 }
 function renderAssembledTab() {
   const ds = assembled.map((id) => DECK_BY_ID.get(id));
-  $("count").textContent = `${ds.length} assembled deck${ds.length === 1 ? "" : "s"}`;
+  $("count").textContent = `${ds.length} constructed deck${ds.length === 1 ? "" : "s"}`;
   const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
     .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
   $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
-      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Its cards become free for other decks">Take apart</button>`)).join("")).join("")
-    : `<div class="empty">No decks assembled yet. When you build a deck for real, open it and press “Mark as assembled”.
+      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Its cards become free for other decks">Deconstruct</button>`)).join("")).join("")
+    : `<div class="empty">No decks constructed yet. When you build a deck for real, open it and press “Construct”.
         Its cards are then set aside, and other decks are checked without them.</div>`;
   $("more").hidden = true;
 }
@@ -108,8 +112,8 @@ function renderFree() {
   $("freebox").hidden = mode !== "wanted" || !assembled.length;
   for (const b of $("freeasm").children) b.classList.toggle("on", b.dataset.v === (state.freeAsm ? "1" : "0"));
   $("freehint").textContent = state.freeAsm
-    ? "Most wanted treats your assembled decks as taken apart, so their cards are free to use."
-    : "Most wanted leaves your assembled decks as they are. Their cards are in use, so it may suggest buying second copies.";
+    ? "Most wanted treats your constructed decks as deconstructed, so their cards are free to use."
+    : "Most wanted leaves your constructed decks as they are. Their cards are in use, so it may suggest buying second copies.";
 }
 $("freeasm").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -170,10 +174,10 @@ function filtered() {
 
 function missingCards(d) {
   return deckCards(d).filter(([t, q]) => q > availFor(d, t))
-    .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in an assembled deck)" : ""}`).join(", ");
+    .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in a constructed deck)" : ""}`).join(", ");
 }
 function statusBadge(d) {
-  if (isAssembled(d)) return '<span class="badge asmd">assembled</span>' + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another assembled deck</span>` : "");
+  if (isAssembled(d)) return '<span class="badge asmd">constructed</span>' + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -310,10 +314,10 @@ function setMode(m) {
   $("missbox").hidden = $("sortbox").hidden = mode === "wanted";
   renderFree();
   $("list").onclick = null;
-  document.title = { wanted: "Netdecker · Most wanted", assembled: "Netdecker · Assembled decks" }[mode] || "Netdecker · Decks";
+  document.title = { wanted: "Netdecker · Most wanted", assembled: "Netdecker · Constructed decks" }[mode] || "Netdecker · Decks";
   refresh(true);
 }
-addEventListener("hashchange", () => setMode(modeOf()));
+addEventListener("hashchange", () => { oldHash(); setMode(modeOf()); });
 
 /* ---------- deck view ---------- */
 const TYPE_ORDER = ["agenda", "asset", "upgrade", "operation", "ice", "event", "hardware", "resource", "program"];
@@ -376,7 +380,7 @@ function cardsTab(d) {
 function pullTab(d) {
   const groups = {};
   for (const [t, q] of d.cards) (groups[where(t, q, d).key] ||= []).push([t, q]);
-  const label = (k) => k === "zx-elsewhere" ? "Not in your binders" : k === "zz-short" ? "Missing, or in an assembled deck" : BINDER(k);
+  const label = (k) => k === "zx-elsewhere" ? "Not in your binders" : k === "zz-short" ? "Missing, or in a constructed deck" : BINDER(k);
   return Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
     ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "owned")).join("")}</div>`).join("");
 }
@@ -398,7 +402,9 @@ function openDeck(id, tab = "cards") {
         <span><b>${influenceUsed(d)}</b> / ${idc.influence_limit ?? "?"} influence</span>
         ${d.side === "corp" ? `<span><b>${pts}</b> agenda points</span>` : ""}
         ${statusBadge(d)}
-        <button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Assembled ✓ (click to take apart)" : "Mark as assembled"}</button>
+        <span><button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Constructed ✓ (click to deconstruct)" : "Construct"}</button>${isAssembled(d) ? `<button
+          type="button" class="tip" popovertarget="tip_built" aria-label="About constructed decks">?</button></span>
+        <div popover id="tip_built" class="tipbox">Its cards keep counting while they're out of your binders.</div>` : "</span>"}
         <a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>
       </div>
       ${availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
@@ -434,7 +440,7 @@ function openDeck(id, tab = "cards") {
   body.onmouseleave = () => { $("preview").hidden = true; };
 }
 function closeDeck() { $("drawer").hidden = $("shade").hidden = $("preview").hidden = true; }
-$("list").addEventListener("click", (e) => {   // All decks and Assembled
+$("list").addEventListener("click", (e) => {   // All decks and Constructed
   const rel = e.target.closest("[data-release]");
   if (rel) { setAssembled(+rel.dataset.release, false); return; }
   const el = e.target.closest(".deck"); if (el) openDeck(+el.dataset.id);

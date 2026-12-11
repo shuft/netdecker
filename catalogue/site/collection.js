@@ -767,8 +767,8 @@ async function loadAll() {
   filterTable($("aq"), el);
 }
 function fromText(from) {   // "Binder 1 ×2 · Core Set ×3 · manually added ×1": the copies only when there's more than one source;
-  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a manually added set, or an assembled
-  // deck whose cards are out of the binders: its name; copies taken off: "−1 manually removed"
+  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a manually added set, or a constructed
+  // deck: its name; copies taken off: "−1 manually removed"
   const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
   return from.map((f) => f.set !== undefined || f.deck !== undefined ? `${f.name}${x(f.copies)}`
     : f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
