@@ -104,12 +104,23 @@ def owned_cards(req):
 
 @route("GET", "/api/assembled")
 def assembled(req):
-    return {"assembled": collection.assembled_ids()}
+    """{assembled: [deck ids]}: the decks constructed."""
+    return collection.assembled()
 
 
 @route("POST", "/api/assembled")
 def set_assembled(req):
-    return {"ok": True, "assembled": collection.set_assembled(req.body)}
+    """{"id": deck, "on": bool}, or {"import": [ids]}. A constructed deck's cards count (pool.deck_parts): the deck
+    data is rebuilt when the decks constructed change."""
+    with LOCK:
+        changed = collection.set_assembled(req.body)
+        return {"ok": True, **collection.assembled(), **rebuilt(changed)}
+
+
+@route("GET", "/api/pull/([0-9]{1,9})")
+def pull_list(req):
+    """A deck's Pull list: where in the binders to take its cards from, by binder and page (pull.py)."""
+    return collection.pull_list(int(req.part(1)))
 
 
 @route("GET", "/api/products/([a-z0-9-]+)/cards")

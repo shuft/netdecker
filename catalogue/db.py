@@ -15,8 +15,10 @@ In the database (the state you own):
   products     sets and pre-built decks manually added, for sets that aren't in a binder: code, kind, count, name,
                evidence. Their copies add to the photos' (pool.py)
   batches      photo batches: slug (runs/<slug>), name (Photos/<name>), side, the hints its prompt was filled in with
-               (factions, sets, note: see ocr.py), when read, when photos were removed, and cards per pocket
-               (pocket_cards, 1 to 4): how many copies each counted pocket holds, the front card and any behind it
+               (factions, sets, note: see ocr.py), when read (imported_at: the last import, a photo read again
+               included), when its photos were first read (photos_at: its first import, which reading them again
+               keeps; '' for a batch read before schema 8 whose import the change log doesn't have), when photos were removed, and cards per pocket (pocket_cards, 1 to 4): how many copies each
+               counted pocket holds, the front card and any behind it
   batch_photos each batch photo's grid of pockets (from pockets.py), and its frame if moved by hand
   pockets      what each pocket holds: per batch, photo and place (r1c1), what the reading decided (read_*), what
                each read said, and what it holds now (title, printing): the reading's, or a hand fix (fixed = 1),
@@ -37,7 +39,19 @@ In the database (the state you own):
   products_before, set_checks_before
                the sets and set checks the switch to photos first moved out (schema 7: switch.py), each with
                moved_at; kept for the record, and copied back when one is restored
-  assembled    decks you've built from your cards (their cards are in use)
+  assembled    decks you've built (constructed) from your cards, since assembled_at, and the deck's name then: their
+               cards are out of the binders, so they count as unseen copies, less those the photos from before then
+               and the manually added sets and copies still count (pool.py), until the deck is deconstructed (its row
+               deleted); routed: 1 once its cards and route are saved (pull.py: when it's constructed; a deck
+               constructed before schema 8, on first use)
+  assembled_cards
+               the copies of each card a constructed deck took (pull.py): the deck's cards you had free when it was
+               constructed, the identity included, none of those missing; what pool.py counts it by, with no need of
+               the decklists. Deleted with the deck
+  assembled_route
+               where each constructed deck's cards were taken from (pull.py), saved with its cards: per pocket (batch,
+               photo, pos), the title and copies; deleted with the deck. Other decks' Pull lists treat those copies as
+               gone while the batch's photos are from before the deck was constructed
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults),
                and switch_dismissed: when the notice about the switch was dismissed
   meta         schema_version; switch: what the switch to photos first moved, and the cards whose copies it dropped
@@ -61,8 +75,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # scripts run with python3 -I, which leaves this folder off the path
 import paths  # noqa: E402
 from paths import DB  # noqa: E402
-SCHEMA_VERSION = 7  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
-#                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py)
+SCHEMA_VERSION = 8  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
+#                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py);
+#                     8: batches.photos_at, assembled.name and routed, assembled_cards, assembled_route
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -81,7 +96,8 @@ CREATE TABLE IF NOT EXISTS batches (
   imported_at TEXT,
   hints TEXT NOT NULL DEFAULT '{}',
   photos_removed TEXT,
-  pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4));
+  pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4),
+  photos_at TEXT);
 CREATE TABLE IF NOT EXISTS batch_cards (
   batch TEXT NOT NULL REFERENCES batches(slug) ON DELETE CASCADE,
   title TEXT NOT NULL,
@@ -123,7 +139,22 @@ CREATE TABLE IF NOT EXISTS set_checks_before (
   note TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   moved_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  routed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS assembled_cards (
+  deck_id INTEGER NOT NULL REFERENCES assembled(deck_id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  copies INTEGER NOT NULL CHECK (copies > 0),
+  PRIMARY KEY (deck_id, title));
+CREATE TABLE IF NOT EXISTS assembled_route (
+  deck_id INTEGER NOT NULL REFERENCES assembled(deck_id) ON DELETE CASCADE,
+  batch TEXT NOT NULL,
+  photo TEXT NOT NULL,
+  pos TEXT NOT NULL,
+  title TEXT NOT NULL,
+  copies INTEGER NOT NULL CHECK (copies > 0),
+  PRIMARY KEY (deck_id, batch, photo, pos));
 CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS batch_photos (
@@ -242,19 +273,43 @@ def upgrade(con, path=None):
                                ("corrections", "review", "review TEXT NOT NULL DEFAULT ''"),
                                ("batches", "pocket_cards",
                                 "pocket_cards INTEGER NOT NULL DEFAULT 1 CHECK (pocket_cards BETWEEN 1 AND 4)"),
-                               ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)")):
+                               ("pockets", "cards", "cards INTEGER CHECK (cards BETWEEN 1 AND 4)"),
+                               ("batches", "photos_at", "photos_at TEXT"),
+                               ("assembled", "name", "name TEXT NOT NULL DEFAULT ''"),
+                               ("assembled", "routed", "routed INTEGER NOT NULL DEFAULT 0")):
         if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             try:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
             except sqlite3.OperationalError as e:  # another connection got there first
                 if "duplicate column" not in str(e):
                     raise
+    photos_read_at(con)
     singles_by_set(con)
     photos_first(con)
     if not row or int(row["value"]) < SCHEMA_VERSION:
         con.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
                     "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (str(SCHEMA_VERSION),))
         con.commit()
+
+
+def photos_read_at(con):
+    """Schema 8: batches.photos_at for a batch imported before it was kept: its earliest import in the change log since
+    the last batch of that slug was deleted, else '' (read before any deck was constructed, as far as anyone can
+    tell)."""
+    todo = con.execute("SELECT slug, imported_at FROM batches WHERE photos_at IS NULL AND imported_at IS NOT NULL").fetchall()
+    if not todo:
+        return
+    first = {}
+    for r in con.execute("SELECT at, action, detail FROM changes WHERE action IN ('import-batch', 'delete-batch') "
+                         "ORDER BY id"):
+        b = json.loads(r[2]).get("batch")
+        if r[1] == "delete-batch":
+            first.pop(b, None)  # a batch of that slug read before it was deleted: not this one
+        elif b not in first or r[0] < first[b]:
+            first[b] = r[0]
+    con.executemany("UPDATE batches SET photos_at = ? WHERE slug = ? AND photos_at IS NULL",
+                    [(first.get(r[0], ""), r[0]) for r in todo])
+    con.commit()
 
 
 def singles_by_set(con):
@@ -467,7 +522,9 @@ def import_batch(con, batch_slug, name=None):
         if got != want:
             raise ValueError(f"{batch_slug}: its pockets don't add up to its counts "
                              f"({sum(got.values())} against {sum(want.values())})")
-    con.execute("UPDATE batches SET imported_at = ? WHERE slug = ?", (now(), batch_slug))
+    at = now()  # photos_at: the first import's; reading the same photos again keeps it
+    con.execute("UPDATE batches SET imported_at = ?, photos_at = COALESCE(photos_at, ?) WHERE slug = ?",
+                (at, at, batch_slug))
     after = rows(con, "SELECT title, pockets FROM batch_cards WHERE batch = ?", batch_slug)
     flagged = flag_corrections(con, batch_slug, held, {r["title"]: r["copies"] for r in batch_copies(con, batch_slug)})
     log(con, "import-batch", batch=batch_slug, before=before, after=after,
@@ -576,7 +633,8 @@ def report(con):
     print(f"collection: {sum(r['copies'] for r in coll.values())} cards in {sum(r['pockets'] for r in coll.values())} "
           f"pockets, {len(coll)} titles, {sum(1 for r in coll.values() if r['check'])} to check")
     print(f"card pool: {len(cp)} titles, {sum(r['copies'] for r in cp.values())} cards (the binders, plus the manually "
-          f"added sets and cards); not in the binders: {len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
+          f"added sets and cards, and the constructed decks' cards); not in the binders: "
+          f"{len(unseen)} titles ({sum(r['copies'] for r in unseen)} cards)")
 
 
 def export(con, out):

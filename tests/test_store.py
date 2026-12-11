@@ -1,13 +1,13 @@
 """The collection database: made and upgraded, a reading imported (hand fixes kept, corrections flagged), a batch's
 cards per pocket and one pocket's own number, its unchecked cards, and what you own worked out from the photos, the
 manually added sets and the singles; the Sets and Singles pages' writes."""
-import csv, json, os, shutil, sqlite3, tempfile, time, unittest
+import csv, json, os, re, shutil, sqlite3, tempfile, time, unittest
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 import support
-import db, nrdb, paths, pool, suggest_sets
+import db, decks, nrdb, paths, pool, suggest_sets
 from web import batches, collection, review
 from web.common import BUSY, reading, writing
 
@@ -136,6 +136,67 @@ class SchemaTest(unittest.TestCase):
                 con.execute("UPDATE singles SET copies = ? WHERE code = 'st'", (good,))
         db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
         self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM singles")), 3)
+
+    def test_a_schema_7_database_gets_when_its_photos_were_first_read(self):
+        path = Path(tempfile.mkdtemp(dir=support.TMP)) / "v7.db"
+        schema7 = db.SCHEMA.replace(",\n  photos_at TEXT", "").replace(",\n  name TEXT NOT NULL DEFAULT '',\n  routed "
+                                                                       "INTEGER NOT NULL DEFAULT 0", "")
+        schema7 = re.sub(r"CREATE TABLE IF NOT EXISTS assembled_(route|cards) \(.*?\);", "", schema7, flags=re.S)
+        self.assertNotIn("photos_at", schema7)
+        self.assertNotIn("routed", schema7)
+        old = sqlite3.connect(path)
+        old.executescript(schema7 + "INSERT INTO meta VALUES ('schema_version', '7');"
+                          "INSERT INTO assembled VALUES (101, '2026-01-01T10:00:00');"
+                          "INSERT INTO batches (slug, name, imported_at) VALUES ('b1', 'B1', '2026-03-01T10:00:00'), "
+                          "('b2', 'B2', '2026-03-02T10:00:00'), ('b3', 'B3', NULL), ('b4', 'B4', '2026-03-04T10:00:00'), "
+                          "('b5', 'B5', '2026-03-05T10:00:00'), ('b6', 'B6', '2026-03-06T10:00:00');"
+                          # b5: a batch of that slug read, deleted, and this one read since; b6: read, then deleted
+                          "INSERT INTO changes (at, action, detail) VALUES "
+                          "('2026-01-02T10:00:00', 'import-batch', '{\"batch\": \"b5\", \"before\": []}'), "
+                          "('2026-01-03T10:00:00', 'delete-batch', '{\"batch\": \"b5\"}'), "
+                          "('2026-01-04T10:00:00', 'import-batch', '{\"batch\": \"b5\", \"before\": []}'), "
+                          "('2026-01-05T10:00:00', 'import-batch', '{\"batch\": \"b6\", \"before\": []}'), "
+                          "('2026-01-06T10:00:00', 'delete-batch', '{\"batch\": \"b6\"}');"
+                          # b1: read on 1 February, then again; b2: its earliest import in the log read something
+                          # already (a log trimmed before it); b4: no import in the log; b3: never read
+                          "INSERT INTO changes (at, action, detail) VALUES "
+                          "('2026-02-01T10:00:00', 'import-batch', '{\"batch\": \"b1\", \"before\": []}'), "
+                          "('2026-02-05T10:00:00', 'import-batch', '{\"batch\": \"b2\", \"before\": [{\"title\": "
+                          "\"Wotan\", \"pockets\": 1}]}'), "
+                          "('2026-03-01T10:00:00', 'import-batch', '{\"batch\": \"b1\", \"before\": [{\"title\": "
+                          "\"Wotan\", \"pockets\": 1}]}');")
+        old.commit()
+        old.close()
+        con = db.connect(path)
+        self.assertEqual(db.schema_version(con), 8)
+        self.assertEqual(db.rows(con, "SELECT slug, photos_at FROM batches ORDER BY slug"), [
+            {"slug": "b1", "photos_at": "2026-02-01T10:00:00"}, {"slug": "b2", "photos_at": "2026-02-05T10:00:00"},
+            {"slug": "b3", "photos_at": None}, {"slug": "b4", "photos_at": ""},  # b4: older than any deck
+            {"slug": "b5", "photos_at": "2026-01-04T10:00:00"}, {"slug": "b6", "photos_at": ""}])
+        self.assertEqual(db.rows(con, "SELECT * FROM assembled"),  # constructed then: counts from then (pool.py), and
+                         [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00", "name": "", "routed": 0}])  # to save
+        self.assertEqual(db.rows(con, "SELECT * FROM assembled_route"), [])
+        db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
+        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 5)
+        fresh = fresh_db()  # a new database has it from the start
+        self.assertIn("photos_at", {r["name"] for r in fresh.execute("PRAGMA table_info(batches)")})
+
+    def test_reading_a_batch_again_keeps_when_its_photos_were_first_read(self):
+        con = fresh_db()
+        write_reading("again", {"P1": {"r1c1": "Wotan"}})
+        try:
+            with con:
+                db.import_batch(con, "again")
+            first = con.execute("SELECT photos_at, imported_at FROM batches").fetchone()
+            self.assertEqual(first[0], first[1])
+            with con:
+                con.execute("UPDATE batches SET photos_at = '2026-01-01T10:00:00', imported_at = '2026-01-01T10:00:00'")
+                db.import_batch(con, "again")  # its photos read again: a new import, the same photos
+        finally:
+            shutil.rmtree(paths.RUNS / "again")
+        at = con.execute("SELECT photos_at, imported_at FROM batches").fetchone()
+        self.assertEqual(at[0], "2026-01-01T10:00:00")
+        self.assertGreater(at[1], at[0])
 
     def test_a_database_from_a_newer_version_is_refused(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "new.db"
@@ -805,6 +866,19 @@ class OwnedCardsTest(unittest.TestCase):
         j, s = collection.owned_cards(), collection.state()["summary"]
         self.assertEqual((j["titles"], j["cards"]), (s["titles"], s["cards"]))
         self.assertEqual(len(j["owned"]), j["titles"])
+
+
+class BindersTest(unittest.TestCase):
+    """The deck data carries each binder's name, for the Pull list."""
+
+    def test_in_the_deck_data_by_their_names(self):
+        con = fresh_db()
+        with con:
+            con.execute("INSERT INTO batches (slug, name) VALUES ('b', 'B'), ('my-blue-folder', 'My blue folder')")
+        r = decks.build(con, 99)
+        self.assertEqual(r["binders"], {"b": "B", "my-blue-folder": "My blue folder"})
+        js = r["js"].decode()
+        self.assertEqual(json.loads(js[js.index("window.BINDERS = ") + 17:-2]), r["binders"])
 
 
 class OwnedTest(unittest.TestCase):

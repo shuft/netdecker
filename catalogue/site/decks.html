@@ -21,18 +21,18 @@
 </header>
 <div class="offline" id="offline" hidden>
   <h2>The deck browser needs its server</h2>
-  <p>It works the decks out from your collection when you open it, so it can't run as a plain file. Open it from the
-    Netdecker server instead.</p>
+  <p>The Decks page works out decks from your collection, so it can't open as a plain file. Open it from the Netdecker
+    server.</p>
   <p>For development on your own computer: <code>python3 catalogue/serve.py</code>, then
     <a href="http://127.0.0.1:8765/decks.html">http://127.0.0.1:8765/decks.html</a>.</p>
 </div>
 <div class="layout">
   <aside>
     <div id="freebox" hidden>
-      <h2>Assembled decks</h2>
+      <h2>Constructed decks</h2>
       <div class="seg" id="freeasm">
-        <button data-v="0">Keep assembled</button>
-        <button data-v="1">Take apart</button>
+        <button data-v="0">Keep constructed</button>
+        <button data-v="1">Deconstruct</button>
       </div>
       <div class="hint" id="freehint"></div>
     </div>
@@ -80,7 +80,7 @@
     </div>
   </aside>
   <main>
-    <nav class="subtabs" id="dtabs"><a href="#all" data-mode="decks">All decks</a><a href="#assembled" data-mode="assembled">Assembled<span class="n" id="asmcount"></span></a></nav>
+    <nav class="subtabs" id="dtabs"><a href="#all" data-mode="decks">All decks</a><a href="#constructed" data-mode="assembled">Constructed<span class="n" id="asmcount"></span></a></nav>
     <div id="list"></div>
     <button class="more" id="more" hidden>Show more</button>
   </main>

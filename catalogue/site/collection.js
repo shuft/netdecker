@@ -767,10 +767,10 @@ async function loadAll() {
   filterTable($("aq"), el);
 }
 function fromText(from) {   // "Binder 1 ×2 · Core Set ×3 · manually added ×1": the copies only when there's more than one source;
-  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a manually added set: its name; copies
-  // taken off: "−1 manually removed"
+  // a binder's correction: "(+1 manually added)" or "(−1 manually removed)"; a manually added set, or a constructed
+  // deck: its name; copies taken off: "−1 manually removed"
   const many = from.length > 1, x = (n) => (many ? ` ×${n}` : "");
-  return from.map((f) => f.set !== undefined ? `${f.name}${x(f.copies)}`
+  return from.map((f) => f.set !== undefined || f.deck !== undefined ? `${f.name}${x(f.copies)}`
     : f.name !== undefined ? `${f.name}${x(f.copies)}${f.hand ? ` (${f.hand > 0 ? `+${f.hand} manually added` : `−${-f.hand} manually removed`})` : ""}`
     : f.added ? `manually added${x(f.added)}` : `−${-f.removed} manually removed`).join(" · ");
 }
@@ -1124,10 +1124,10 @@ function guess(k) {   // a pocket to check: the card read on its own, else what 
 function printingOf(title, code) { return ((PH.printings || {})[title] || []).find((x) => x.code === code); }
 const cropTitle = (k) => ((k.reads || []).find((r) => r.run === "crop" && r.title) || {}).title || "";
 function flagWords(f, k) {
-  if (f === SETTLED) return "The whole-photo reads didn't agree, so the card was read on its own to decide.";
-  if (f.startsWith("close-up read: ")) return `Read on its own, the card looks like ${(k && cropTitle(k)) || f.slice(15)}. Check which is right.`;
-  if (f === "the photo shows an empty sleeve here") return "The photo looks like an empty sleeve here, but the reads found a card.";
-  if (f.startsWith("accepted, but")) return "The reads agree this card is on the photo, but not where.";
+  if (f === SETTLED) return "Recognised from the close-up.";
+  if (f.startsWith("close-up read: ")) return `The close-up recognised ${(k && cropTitle(k)) || f.slice(15)}. Check which is right.`;
+  if (f === "the photo shows an empty sleeve here") return "The photo shows an empty sleeve, but a card was recognised.";
+  if (f.startsWith("accepted, but")) return "Recognised, but not placed on the photo.";
   return f;
 }
 function fillTitles() {   // every card title, for the pocket editor's Card box
@@ -1185,7 +1185,7 @@ function renderPhotos() {
   $("pdturn").querySelectorAll("button").forEach((b) => { b.disabled = !!GWATCH; b.title = GWATCH ? "Wait for the reading to finish" : ""; });
   $("gedit").title = GWATCH ? "Wait for the reading to finish" : "Move the grid onto the cards in this photo";
   putHTML($("pframe"), (ph.image ? `<img id="pimg" src="${photoUrl(ph, 1200, editing ? GED.turn : 0)}" alt="${esc(ph.photo)}">`
-      : `<div class="gone">This photo was deleted.<br>What was read on it is still here.</div>`)
+      : `<div class="gone">This photo was deleted.<br>Recognised cards remain.</div>`)
     + (editing ? `<svg class="gsvg" id="gsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>`
       + GED.pages.flatMap((pg, p) => pg.corners.map((_, c) => `<span class="gh" data-page="${p}" data-corner="${c}"></span>`)).join("") : "")
     + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
@@ -1286,12 +1286,12 @@ function renderPanel() {
   if (!k) { if (pTodo) return renderTodo(); $("ppanel").hidden = true; return; }
   pTodo = false; PF = null; $("ppanel").classList.remove("todo");
   const flag = k.flag && k.flag !== SETTLED;
-  const state = k.state === "review" ? ["review", "The whole-photo reads didn't agree, so this card isn't counted yet. Check its name, then press Confirm."]
-    : pickSet(k) ? ["flag", "Counted, but its set wasn't read. Pick the set below."]
+  const state = k.state === "review" ? ["review", "Unsure which card this is, so not counted yet. Check the name, then press Confirm."]
+    : pickSet(k) ? ["flag", "Counted. Set not recognised: pick it below."]
     : k.state === "fixed" ? ["fixed", k.title ? "Manually changed. Counted as shown." : "Manually changed: no card here."]
     : k.state === "empty" ? ["empty", "An empty sleeve. If there's a card here, type its name and press Save."]
-    : flag ? ["flag", `${flagWords(k.flag, k)} It's counted as shown until you change it.`]
-    : ["voted", k.flag === SETTLED ? `${flagWords(SETTLED)} It's counted.` : "The reads agree. This card is counted."];
+    : flag ? ["flag", `${flagWords(k.flag, k)} Counted as shown until you change it.`]
+    : ["voted", k.flag === SETTLED ? `${flagWords(SETTLED)} Counted.` : "Recognised and counted."];
   const title = k.title || (k.state === "review" ? guess(k) : "");
   const fix = title && (PH.corrections || {})[title];
   const crop = cropHtml(ph, k);
@@ -1317,9 +1317,9 @@ function renderPanel() {
       <span class="grow"></span><button class="btn" data-pp="discard" id="pp-discard" hidden>Discard &amp; close</button><button class="btn primary" data-pp="save" id="pp-save"${needsCheck(k) ? "" : " disabled"}>${k.state === "review" ? "Confirm" : "Save"}</button></div>
     <div class="msgline" id="pp-msg"></div>
     </div></div>
-    <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
-      `<li><span class="who">${{ low: "Whole photo, 1st read", medium: "Whole photo, 2nd read", xhigh: "Whole photo, 3rd read", crop: "The card on its own" }[r.run] || esc(r.run)}</span>
-        “${esc(r.read || "nothing")}”${r.title ? ` → ${esc(r.title)}` : r.read ? " → not recognised as a card" : ""}</li>`).join("") || "<li>Nothing was read here.</li>"}</ul></details>`);
+    <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>Recognised</summary><ul class="preads">${(k.reads || []).map((r) =>
+      `<li><span class="who">${{ low: "Whole photo, 1st", medium: "Whole photo, 2nd", xhigh: "Whole photo, 3rd", crop: "Close-up" }[r.run] || esc(r.run)}</span>
+        “${esc(r.read || "nothing")}”${r.title ? ` → ${esc(r.title)}` : r.read ? " → not recognised as a card" : ""}</li>`).join("") || "<li>Nothing recognised.</li>"}</ul></details>`);
   const zoomed = document.querySelector("#pzoom img"); if (zoomed) zoomed.onload = () => applyZoom();
   $("ppanel").hidden = false; placePanel();
   PF = { ...pformNow(), confirm: needsCheck(k) };   // to check: Confirm (or Save) accepts it as shown, with nothing changed

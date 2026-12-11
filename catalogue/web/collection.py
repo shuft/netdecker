@@ -1,11 +1,11 @@
 """Your collection as the Sets, Singles and Decks pages edit it: the manually added sets and pre-built decks, copies
-manually added or removed (per card and set), set checks, decks assembled; and the deck browser's data (decks.py),
-rebuilt after writes that change it. What a card's copies add up to is pool.py's.
+manually added or removed (per card and set), set checks, decks constructed (assembled); and the deck browser's data
+(decks.py), rebuilt after writes that change it. What a card's copies add up to is pool.py's.
 """
 import gzip, hashlib, os, subprocess, sys, threading, time
 from collections import defaultdict
 
-import db, decks, nrdb, paths, pool as owned
+import db, decks, nrdb, paths, pool as owned, pull
 from web import netrunnerdb
 from web.common import NotFound, reading, writing
 
@@ -249,37 +249,81 @@ def owned_cards():
     return {"titles": len(rows), "cards": sum(r["copies"] for r in rows), "owned": rows}
 
 
-def assembled_ids():
+def assembled():
+    """The decks constructed (assembled), in the order they were: {assembled: [ids]}, each under the id the deck browser
+    shows it by (identical lists are merged under the best scored one, which a newer list can take over)."""
     with reading() as con:
-        return [r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
+        ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
+    return {"assembled": list(dict.fromkeys(decks.kept_id(i) or i for i in ids))}  # one id per deck
+
+
+def save_routes():
+    """Save the copies and route of constructed decks that have none (pull.save_routes): decks constructed before they
+    were saved, on first use; a deck stored under two ids of the same list becomes one (the earliest constructed). Done
+    here, not when the database is upgraded, as it needs the decklists. Logged, so the deck data is built again."""
+    with reading() as con:
+        todo = pull.unrouted(con)
+    if todo:
+        with writing() as con:
+            gone = pull.merge_duplicates(con)
+            done = pull.save_routes(con)
+            if done or gone:
+                db.log(con, "assembled-cards", decks=done, **({"merged": gone} if gone else {}))
 
 
 def set_assembled(body):
-    """{"id": deck, "on": bool} marks or releases one deck; {"import": [ids]} adds a browser's old list."""
+    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. Any id
+    of identical lists merged is the same deck. A constructed deck's cards are out of the binders: they count, less
+    those the photos from before, the sets and the singles still count (pool.deck_parts), until it's deconstructed.
+    Constructing saves the copies the deck took and its route (pull.save_routes); deconstructing deletes them, so those
+    pockets hold the cards again. Returns whether the decks constructed changed (so may the copies)."""
     if not ("import" in body and isinstance(body["import"], list) or "id" in body and "on" in body):
         raise ValueError('send {"id": deck, "on": true or false}, or {"import": [deck ids]}')
+    save_routes()
+    changed = False
     with writing() as con:
         if "import" in body:
-            ids = [int(i) for i in body["import"]]
-            have = {r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled")}
-            add = [i for i in ids if i not in have]
-            con.executemany("INSERT INTO assembled VALUES (?, ?)", [(i, db.now()) for i in add])
+            add = [i for i in sorted({int(i) for i in body["import"]}) if pull.stored_id(con, i) is None]
+            add = [i for n, i in enumerate(add) if all(decks.kept_id(i) is None or decks.kept_id(i) != decks.kept_id(j)
+                                                       for j in add[:n])]  # one id per list
+            con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", [(i, db.now()) for i in add])
             if add:
+                pull.save_routes(con)
+                changed = True
                 db.log(con, "assembled-import", added=add)
         else:
             i, on = int(body["id"]), bool(body["on"])
+            mine = pull.stored_ids(con, i)
             if on:
-                if con.execute("INSERT OR IGNORE INTO assembled VALUES (?, ?)", (i, db.now())).rowcount:
+                if not mine:
+                    con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", (i, db.now()))
+                    pull.save_routes(con)
+                    changed = True
                     db.log(con, "assemble", deck=i)
-            elif con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,)).rowcount:
+            elif mine:  # every id it's stored under
+                for table in ("assembled_route", "assembled_cards", "assembled"):
+                    con.executemany(f"DELETE FROM {table} WHERE deck_id = ?", [(x,) for x in mine])
+                changed = True
                 db.log(con, "release", deck=i)
-    return assembled_ids()
+    return changed
+
+
+def pull_list(deck_id):
+    """The deck's Pull list (pull.pull_list), after saving the copies and routes of decks constructed before they were
+    saved. NotFound for a deck the decklists don't have."""
+    save_routes()
+    with reading() as con:
+        try:
+            return pull.pull_list(con, deck_id)
+        except LookupError as e:
+            raise NotFound(str(e)) from None
 
 
 def deck_data(force=False):
     """The deck browser's data (decks.py) for the database and nrdb as they are now. The last build is kept while
     nothing has changed: every write adds a row to changes, and decks.signature() follows refresh.sh."""
     global DECK_DATA
+    save_routes()  # decks constructed before their copies were saved count from them
     with DECKS_LOCK, reading() as con:
         con.execute("BEGIN")  # one snapshot: the build sees the database as of the change in its key
         key = (con.execute("SELECT COALESCE(MAX(id), 0) FROM changes").fetchone()[0], decks.signature())

@@ -186,7 +186,7 @@ class MigrationTest(unittest.TestCase):
         old.close()
         con = db.connect(path)
         self.assertEqual((db.schema_version(con), [r[0] for r in con.execute("SELECT code FROM products_before")]),
-                         (7, ["core"]))
+                         (db.SCHEMA_VERSION, ["core"]))
         old = sqlite3.connect(path.parent / "backups" / "t-before-switch.db")  # as schema 5 left it
         self.assertEqual(old.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "5")
         self.assertEqual([r[1] for r in old.execute("PRAGMA table_info(singles)")], ["title", "copies", "note", "updated_at"])
@@ -206,7 +206,7 @@ class MigrationTest(unittest.TestCase):
     def test_a_new_database_has_nothing_to_move(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "new.db"
         con = db.connect(path)
-        self.assertEqual(db.schema_version(con), 7)
+        self.assertEqual(db.schema_version(con), db.SCHEMA_VERSION)
         self.assertEqual((switch.report(con), switch.view(con)),
                          (None, {"at": None, "sets": [], "drops": [], "dismissed": False}))
         self.assertEqual(con.execute("SELECT count(*) FROM changes").fetchone()[0], 0)
@@ -215,7 +215,7 @@ class MigrationTest(unittest.TestCase):
     def test_a_schema_6_database_with_no_sets_has_nothing_to_move(self):
         path = v6_database(rows=V6_ROWS.split("INSERT INTO products")[0])
         con = db.connect(path)
-        self.assertEqual((db.schema_version(con), switch.report(con)), (7, None))
+        self.assertEqual((db.schema_version(con), switch.report(con)), (db.SCHEMA_VERSION, None))
         self.assertFalse((path.parent / "backups").exists())
 
     def test_without_the_card_data_the_sets_still_move(self):
@@ -325,12 +325,13 @@ class PreviewTest(unittest.TestCase):
         self.assertIn("Cards whose copies would drop: 10 cards, 26 copies\n  Enigma: 6 -> 1\n  Hedge Fund: 5 -> 1\n", text)
         db.connect(path).close()
         text = self.run_preview(path).stdout
-        self.assertRegex(text, r"schema 7, switched to photos first on \d{4}-\d\d-\d\dT[\d:]+: it moved\n2 sets")
+        self.assertRegex(text, rf"schema {db.SCHEMA_VERSION}, switched to photos first on \d{{4}}-\d\d-\d\dT[\d:]+: it "
+                               r"moved\n2 sets")
         self.assertIn("Cards whose copies dropped: 10 cards", text)
         self.assertEqual(self.run_preview(Path(tempfile.mkdtemp(dir=support.TMP)) / "none.db").returncode, 1)
         fresh = Path(tempfile.mkdtemp(dir=support.TMP)) / "t.db"
         db.connect(fresh).close()
-        self.assertEqual(self.run_preview(fresh).stdout, f"{fresh}: schema 7, nothing was moved.\n")
+        self.assertEqual(self.run_preview(fresh).stdout, f"{fresh}: schema {db.SCHEMA_VERSION}, nothing was moved.\n")
         empty = v6_database(rows=V6_ROWS.split("INSERT INTO products")[0])
         self.assertEqual(self.run_preview(empty).stdout, f"{empty}: schema 6, nothing would be moved.\n")
 

@@ -49,18 +49,38 @@ main { padding: 16px 20px; }
 .lgroup:first-child { margin-top: 0; }
 .takeapart { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 6px; padding: 1px 8px; font: inherit; font-size: 12px; cursor: pointer; margin-left: 6px; }
 .takeapart:hover { color: var(--ink); border-color: var(--muted); }
+/* The Constructed tab: a grid of tiles, 3 across on a wide window, 2 narrower, 1 on a phone. Each tile: a stack of
+   cards (the identity s0 on top, fanned over s1 and s2; a card whose image didn't load keeps its place), then the
+   details. */
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 8px; }
+@media (max-width: 1099px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 719px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+.tile { display: flex; gap: 16px; align-items: flex-start; margin: 0; padding: 14px; }
+.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stack { position: relative; flex: none; width: 122px; height: 146px; }
+.scard { position: absolute; left: 12px; top: 6px; width: 96px; aspect-ratio: 63 / 88; border-radius: 5px; overflow: hidden;
+  background: var(--bg); border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.scard img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.scard.s1 { transform: translateX(-9px) rotate(-7deg); }
+.scard.s2 { transform: translateX(9px) rotate(7deg); }
+.tinfo { min-width: 0; line-height: 1.5; }
+.tinfo .name { font-size: 15px; line-height: 1.3; margin-bottom: 6px; overflow-wrap: anywhere; }
+.tinfo .meta { margin-bottom: 10px; }
+.tstat .badge:first-child { margin-left: 0; }
+.tstat .takeapart { margin: 6px 0 0; display: block; }
 .deck { cursor: pointer; }
 .deck:hover { border-color: var(--accent); }
 /* deck view drawer */
 .shade { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 11; display: flex; flex-direction: column; }
-.drawer header { position: static; display: block; padding: 14px 18px; }
-.drawer h2 { margin: 0 0 4px; font-size: 18px; }
+.drawer header { position: static; display: block; padding: 20px 18px 14px; line-height: 1.5; }
+.drawer h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; }
+.drawer header .missing { margin-top: 10px; }
 .drawer .close { position: absolute; top: 10px; right: 12px; border: 0; background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
 .drawer .body { overflow: auto; padding: 0 18px 24px; }
-.stats { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; margin-top: 6px; }
+.stats { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: 13px; margin-top: 12px; }
 .stats b { color: var(--ink); font-weight: 600; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 12px 0 8px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 16px 0 8px; }
 .tabs button { border: 0; background: none; color: var(--muted); padding: 8px 12px; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; }
 .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
 .group { margin-top: 14px; }
@@ -70,6 +90,9 @@ main { padding: 16px 20px; }
 .line .q { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .line .where { color: var(--muted); font-size: 12px; text-align: right; }
 .line.short .where { color: var(--missing); }
+.pline { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 4px 6px; }
+.pline .pg { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pwait { color: var(--muted); margin: 0; }
 .pips { color: var(--accent); letter-spacing: 1px; font-size: 10px; margin-left: 4px; vertical-align: 1px; }
 .ctext { grid-column: 1 / -1; font-size: 13px; color: var(--muted); padding: 6px 0 8px; display: grid; grid-template-columns: 120px 1fr; gap: 12px; }
 .ctext img { width: 120px; border-radius: 6px; }

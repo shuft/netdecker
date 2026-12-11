@@ -3,14 +3,25 @@
 The photos are the source of truth. A card's copies owned are:
   the photos: each batch's counted pockets, with its corrections (collection);
   plus the sets manually added (products: one box's quantities x count), each card trimmed by its set check;
+  plus the cards each deck you've constructed took from the binders' pockets (its route), less those the photos from
+  before then still show, until it's deconstructed (deck_parts);
   plus the copies manually added or manually removed (singles), per card and set.
 A manually added set is a set that isn't in a binder: its copies add to the photos', and nothing is shared out between
-them. The sets the photos show (suggest_sets.recognise) only label photographed cards: they add nothing.
+them. Constructing a deck takes its cards out of the binders: they're unseen too, but never counted twice, since until
+the binders are photographed again the photos still show them. Copies it took from a manually added set or copies
+are still counted there, so a removal always lowers the count. A deck takes only the copies you had free when it was
+constructed (pull.py saves them): a card missing then stays missing. The Decks page reserves the deck's cards from the
+copies owned, so other decks are checked as before. The sets the photos show (suggest_sets.recognise) only label photographed cards:
+they add nothing.
 
 collection(con)  what the binders hold, per title: the copies each batch's counted pockets hold (a pocket's own number
                  of cards, else its batch's cards per pocket), plus its corrections (copies, not multiplied)
+constructed(con) the decks constructed (assembled), and the copies each took (assembled_cards)
+deck_parts(con, coll, decks)  the copies those decks add: those they took from the pockets, less what the photos
+                 from before still show
 card_pool(con)   copies owned per title, as above, with where each copy comes from
-base_copies(con) copies owned per title before the singles: the photos and the manually added sets
+base_copies(con) copies owned per title before the singles: the photos, the manually added sets and the constructed
+                 decks' cards
 owned_cards(con) card_pool per title with where its copies came from, by binder (the Cards page's All list)
 """
 from collections import defaultdict
@@ -80,14 +91,52 @@ def set_checks(con):
     return {(r["code"], r["title"]): dict(r) for r in con.execute("SELECT code, title, owned, note FROM set_checks")}
 
 
-def card_parts(con, coll=None):
+def constructed(con):
+    """The decks constructed (the assembled table): [(deck id, name, {title: copies}, assembled_at)], in the order they
+    were constructed: the copies of each card the deck took, the identity included (assembled_cards, saved by pull.py;
+    none yet for a deck whose cards aren't saved). Never the decklists."""
+    took = defaultdict(dict)
+    for i, t, q in con.execute("SELECT deck_id, title, copies FROM assembled_cards"):
+        took[i][t] = q
+    return [(i, name, took[i], at) for i, name, at in
+            con.execute("SELECT deck_id, name, assembled_at FROM assembled ORDER BY assembled_at, deck_id")]
+
+
+def deck_parts(con, coll, decks):
+    """{title: [(deck id, copies)]}: the copies each constructed deck (constructed) adds, none at 0. A deck adds the
+    copies it took from the binders' pockets (its route: assembled_route, saved by pull.py) less the overlap: those
+    that batches whose photos were read by the time it was constructed (photos_at <= assembled_at) still show,
+    corrections included, which another deck hasn't taken already. Decks go in the order they were constructed. So the
+    binders' old photos keep showing the cards and nothing is added, until they're photographed again (a batch read
+    later shows only what's left). Copies a deck took from outside the pockets add nothing: a manually added set or
+    copies still count them, and a copy removed (lost, traded) or a set checked lower always lowers the count."""
+    if not decks:
+        return {}
+    read = {r[0]: r[1] or "" for r in con.execute("SELECT slug, photos_at FROM batches")}
+    route = defaultdict(dict)
+    for i, t, q in con.execute("SELECT deck_id, title, SUM(copies) FROM assembled_route GROUP BY deck_id, title"):
+        route[i][t] = q
+    taken, out = defaultdict(int), defaultdict(list)
+    for i, _, _, at in decks:
+        for t, q in sorted(route[i].items()):
+            old = sum(k for b, k in coll[t]["by_batch"].items() if read.get(b, "") <= at) if t in coll else 0
+            overlap = min(q, max(0, old - taken[t]))
+            taken[t] += overlap
+            if q - overlap:
+                out[t].append((i, q - overlap))
+    return out
+
+
+def card_parts(con, coll=None, decks=None):
     """title -> where its copies come from: [(kind, code, n)], in this order:
       ("binder", "", n)    the copies the photos show (collection)
       ("set", code, n)     a manually added set's copies: one box's quantity x count, or the copies its set check says
                            you have (never more than the set holds); none when that's 0
+      ("deck", id, n)      the copies a constructed deck took from the binders' pockets, less those the photos from
+                           before it was constructed still show (deck_parts); unseen. None when that's 0
       ("added", set, n)    a singles row: copies manually added in that set ('' when not known)
       ("removed", set, -n) a singles row: copies manually removed (lost, traded)
-    Singles rows for a card the card data doesn't have are left out."""
+    Singles rows for a card the card data doesn't have are left out. decks: constructed(con), if read already."""
     coll = collection(con) if coll is None else coll
     lat = latest()
     checks = set_checks(con)
@@ -100,20 +149,22 @@ def card_parts(con, coll=None):
             give = min(q, chk["owned"]) if chk else q
             if give:
                 parts[t].append(("set", code, give))
+    for t, ds in deck_parts(con, coll, constructed(con) if decks is None else decks).items():
+        parts[t] += [("deck", i, n) for i, n in ds]
     for r in con.execute("SELECT title, code, copies FROM singles ORDER BY title, code"):
         if r["title"] in lat:
             parts[r["title"]].append(("added" if r["copies"] > 0 else "removed", r["code"], r["copies"]))
     return parts
 
 
-def card_pool(con, coll=None):
+def card_pool(con, coll=None, decks=None):
     """title -> {copies, parts, seen, side, faction, type}: copies owned, the photos' plus the manually added sets'
-    plus the singles rows' (card_parts lists them: parts); seen: the copies the photos show. Titles at 0 copies or
-    fewer are dropped (every copy lost or traded)."""
+    plus the constructed decks' plus the singles rows' (card_parts lists them: parts); seen: the copies the
+    photos show (never a deck's). Titles at 0 copies or fewer are dropped (every copy lost or traded)."""
     coll = collection(con) if coll is None else coll
     lat = latest()
     out = {}
-    for t, ps in card_parts(con, coll).items():
+    for t, ps in card_parts(con, coll, decks).items():
         n = sum(k for _, _, k in ps)
         if n <= 0:
             continue
@@ -124,22 +175,25 @@ def card_pool(con, coll=None):
 
 
 def base_copies(con, coll=None):
-    """title -> copies owned before the singles rows: the photos' plus the manually added sets'."""
+    """title -> copies owned before the singles rows: the photos' plus the manually added sets' plus the constructed
+    decks'."""
     return {t: n for t, ps in card_parts(con, coll).items()
-            if (n := sum(k for kind, _, k in ps if kind in ("binder", "set")))}
+            if (n := sum(k for kind, _, k in ps if kind in ("binder", "set", "deck")))}
 
 
 def owned_cards(con):
     """card_pool's titles with where their copies came from: [{title, copies, side, faction, type, from}], by title.
     from: [{batch, name, copies, hand}] for copies the photos show (a batch's, its corrections included; hand: those
-    corrections), then [{set, name, copies}] for copies from manually added sets, then {added: n} for copies manually
-    added, then {removed: -n} for copies manually removed (lost, traded). The from copies add up to copies."""
-    coll = collection(con)
+    corrections), then [{set, name, copies}] for copies from manually added sets, then [{deck, name, copies}] for the
+    copies a constructed deck adds (deck: its id; none when it adds none), then {added: n} for copies manually added, then
+    {removed: -n} for copies manually removed (lost, traded). The from copies add up to copies."""
+    coll, decks = collection(con), constructed(con)
     names = {r["slug"]: r["name"] for r in con.execute("SELECT slug, name FROM batches")}
     set_names = {p["code"]: p["name"] for p in [*packs(), *prebuilts()]}
+    deck_names = {i: name for i, name, *_ in decks}
     out = []
-    for t, r in sorted(card_pool(con, coll).items()):
-        binders, sets, added, removed = [], [], 0, 0
+    for t, r in sorted(card_pool(con, coll, decks).items()):
+        binders, sets, held, added, removed = [], [], [], 0, 0
         for kind, code, n in r["parts"]:
             if kind == "binder":
                 c = coll[t]
@@ -147,11 +201,13 @@ def owned_cards(con):
                            for b, k in c["by_batch"].items()]
             elif kind == "set":
                 sets.append({"set": code, "name": set_names.get(code, code), "copies": n})
+            elif kind == "deck":
+                held.append({"deck": code, "name": deck_names[code], "copies": n})
             elif kind == "removed":
                 removed += n
             else:  # manually added, in any set
                 added += n
-        src = sorted(binders, key=lambda x: x["name"].lower()) + sets
+        src = sorted(binders, key=lambda x: x["name"].lower()) + sets + held
         src += [{"added": added}] if added else []
         src += [{"removed": removed}] if removed else []
         out.append({"title": t, "copies": r["copies"], "side": r["side"], "faction": r["faction"], "type": r["type"],
