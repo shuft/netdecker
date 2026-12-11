@@ -7,8 +7,10 @@ index()                  every published decklist in nrdb/decklists, read once a
                          changes nrdb (signature()).
 build(con, max_missing)  what decks.html shows, from the cards you own now (pool.py):
                            js      the page's data, as UTF-8 bytes: window.CARDS = {…}; window.DECKS = […];
-                                   CARDS  title-keyed info for every card the page can show: owned copies, binder
-                                          locations, copies confirmed by hand (set checks), sources, text, image code
+                                   CARDS  title-keyed info for every card the page can show, as printed in a
+                                          set you have (manually added, or shown by the photos), else its latest
+                                          printing: owned copies, binder locations (copies not in them are in a
+                                          manually added set, or manually added), text, image code
                                    DECKS  published lists (both sides) you can build or are at most max_missing cards
                                           short of (default 3: the most-wanted view looks one card further than the
                                           deck filters), best score first
@@ -26,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # run with python3 -I
-import nrdb, pool as owned  # noqa: E402
+import nrdb, pool as owned, suggest_sets  # noqa: E402
 from paths import DECKLISTS  # noqa: E402
 
 _lock = threading.Lock()
@@ -152,9 +154,11 @@ def build(con, max_missing=3):
     ix = index()
     coll = owned.collection(con)
     pool = owned.card_pool(con, coll)
+    # the sets you have: the manually added packs, and the sets the photos show (once a build: it's kept till a change)
     owned_packs = {r["code"] for r in con.execute("SELECT code FROM products WHERE kind = 'pack'")}
+    owned_packs |= {s["code"] for s in suggest_sets.recognise(con)["sets"]}
 
-    # representative printing per title: latest printing in an owned pack, else latest overall
+    # representative printing per title: latest printing in a set you have, else latest overall
     rep = {}
     for c in ix.cards:
         t = c["title"]
@@ -194,12 +198,8 @@ def build(con, max_missing=3):
             "pack": ix.pack_names.get(c["pack_code"], c["pack_code"]),
             "printed": ix.printed[t],
             "owned": int(p["copies"]) if p else 0,
-            "sources": p["sources"] if p else "",
             "binders": binders.get(t, ""),
-            "seen": int(p["seen"]) if p else 0,
         }
-        if p and p["confirmed"]:
-            e["confirmed"] = p["confirmed"]  # copies you checked as there that the photos may not show
         for k in ("strength", "memory_cost", "advancement_cost", "agenda_points", "trash_cost",
                   "minimum_deck_size", "influence_limit", "base_link", "uniqueness"):
             if c.get(k) is not None:

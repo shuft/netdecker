@@ -139,6 +139,13 @@ select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor
 #mmsg:not(:empty) { margin-bottom: 12px; }
 .fadd { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .fmsg { margin: 0; padding: 0 14px 8px; }
+/* ---------- the switch to photos first: its notice on Sets → Manually added ---------- */
+.swlead { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.swlead p { margin: 0; flex: 1; }
+#switchnote .mconfirm { margin: 10px 14px; }
+#swmsg { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#swmsg:empty { display: none; }
+#switchnote .state .pill.done { margin-right: 0; }
 /* ---------- set checks (My sets) ---------- */
 .linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 dialog.sets { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--line); border-radius: 12px;

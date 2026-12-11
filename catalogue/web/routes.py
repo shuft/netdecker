@@ -7,7 +7,7 @@ counts in the page's save message are the new ones; their answer carries the new
 import json, re
 from urllib.parse import parse_qs, unquote
 
-import db, nrdb, ocr, suggest_sets
+import db, nrdb, ocr, suggest_sets, switch
 from paths import slug
 from web import ai, batches, collection, netrunnerdb, review, storage
 from web.common import LOCK, NAME_OK, Conflict, reading, writing
@@ -119,8 +119,8 @@ def product_cards(req):
 
 @route("POST", "/api/products")
 def save_products(req):
-    """Sets owned, and singles when the body has them (collection.write_singles: every row, or {title: copies} for
-    those with no set): one transaction."""
+    """The manually added sets, and singles when the body has them (collection.write_singles: every row, or
+    {title: copies} for those with no set): one transaction."""
     body = req.body
     with LOCK:
         with writing() as con:
@@ -160,11 +160,46 @@ def rebuild(req):
         return {"ok": True, "log": collection.rebuild(force=True), "state": collection.state()}
 
 
+@route("GET", "/api/switch")
+def switch_view(req):
+    """The switch to photos first (switch.py): when, the sets and set checks it moved (and whether each is manually
+    added again), the cards whose copies dropped, and whether its notice was dismissed. at: null when there was none."""
+    with reading() as con:
+        return switch.view(con)
+
+
+@route("POST", "/api/switch/restore")
+def switch_restore(req):
+    """{"codes": [code]}: those sets back as manually added, as the switch moved them, with their set checks. One
+    transaction; a code it didn't move, or one already manually added, is refused."""
+    codes = req.body.get("codes")
+    with LOCK:
+        with writing() as con:
+            back = switch.restore(con, codes)
+        log = collection.rebuild()
+        with reading() as con:
+            now = switch.view(con)
+        return {"ok": True, "restored": [s["code"] for s in back], "switch": now, "log": log,
+                "state": collection.state()}
+
+
+@route("POST", "/api/switch/dismiss")
+def switch_dismiss(req):
+    """Hide the notice about the switch, for good (settings). Nothing to dismiss when there was no switch: 409."""
+    with LOCK:
+        with writing() as con:
+            try:
+                changed = switch.dismiss(con)
+            except LookupError:
+                raise Conflict("Nothing to dismiss.") from None
+    return {"ok": True, "changed": changed, "dismissed": True}
+
+
 @route("GET", "/api/sets/recognised")
 def recognised(req):
-    """The sets the photos show, from the photos alone (not the sets owned): each with its number of boxes and its
-    missing cards, the singles no set explains, and the pockets whose printing isn't known (suggest_sets.recognise).
-    Reads only."""
+    """The sets the photos show, from the photos alone (not the manually added sets): each with its number of boxes and
+    its missing cards, the singles no set explains, and the pockets whose printing isn't known
+    (suggest_sets.recognise). Reads only."""
     with reading() as con:
         return suggest_sets.recognise(con)
 

@@ -1,6 +1,6 @@
-"""Your collection as the Sets, Singles and Decks pages edit it: sets and pre-built decks owned, copies manually added
-or removed (per card and set), set checks, decks assembled; and the deck browser's data (decks.py), rebuilt after
-writes that change it.
+"""Your collection as the Sets, Singles and Decks pages edit it: the manually added sets and pre-built decks, copies
+manually added or removed (per card and set), set checks, decks assembled; and the deck browser's data (decks.py),
+rebuilt after writes that change it. What a card's copies add up to is pool.py's.
 """
 import gzip, hashlib, os, subprocess, sys, threading, time
 from collections import defaultdict
@@ -110,7 +110,7 @@ def write_singles(con, table):
         if not -LIMIT <= n <= LIMIT:
             raise ValueError(f"copies for {k[0]} must be -{LIMIT} to {LIMIT}")
         want[k] = n
-    base, mine = owned.from_sets_and_binders(con)[0], defaultdict(dict)
+    base, mine = owned.base_copies(con), defaultdict(dict)
     for (t, code), n in want.items():
         mine[t][code] = n
     for t, rows in sorted(mine.items()):  # only the cards whose rows change: one already below 0 can still be saved
@@ -167,43 +167,42 @@ def add_missing(con, items):
 
 
 def product_checks(con):
-    """code -> {to_check, missing}: an owned product's cards the photos didn't fully show that you haven't
-    checked, and copies you've said you don't have."""
-    seen, checks, out = owned.seen_by_product(con), owned.set_checks(con), {}
-    for code, _, got in owned.product_cards(con):
+    """code -> {to_check, missing}: a manually added set's cards you haven't checked, and copies you've said you
+    don't have. A manually added set isn't in a binder: the photos check none of its cards."""
+    checks, out = owned.set_checks(con), {}
+    for code, got in owned.product_cards(con):
         chk = {t: checks[code, t]["owned"] for t in got if (code, t) in checks}
-        out[code] = {"to_check": sum(1 for t, q in got.items() if t not in chk and seen.get((code, t), 0) < q),
+        out[code] = {"to_check": sum(1 for t in got if t not in chk),
                      "missing": sum(max(0, got[t] - n) for t, n in chk.items())}
     return out
 
 
 def set_cards(code):
-    """An owned product's cards: copies it gives, copies the binders show for it, and the hand checks."""
+    """A manually added set's cards: the copies it gives, and the set checks."""
     lat = nrdb.latest()
     with reading() as con:
-        prods = owned.product_cards(con)
-        got = next((g for c, _, g in prods if c == code), None)
+        got = next((g for c, g in owned.product_cards(con) if c == code), None)
         if got is None:
-            raise NotFound(f"{code!r} isn't an owned set; save it as owned first")
-        seen, checks = owned.seen_by_product(con, prods=prods), owned.set_checks(con)
+            raise NotFound(f"{code!r} isn't a manually added set; save it first")
+        checks = owned.set_checks(con)
     out = []
     for t, q in got.items():
         c, chk = lat.get(t, {}), checks.get((code, t)) or {}
-        out.append({"title": t, "copies": q, "seen": seen.get((code, t), 0), "owned": chk.get("owned"),
-                    "note": chk.get("note", ""), "side": c.get("side_code", ""),
-                    "faction": c.get("faction_code", ""), "type": c.get("type_code", "")})
-    return {"code": code, "cards": sorted(out, key=lambda r: (r["seen"] >= r["copies"], r["title"]))}
+        out.append({"title": t, "copies": q, "owned": chk.get("owned"), "note": chk.get("note", ""),
+                    "side": c.get("side_code", ""), "faction": c.get("faction_code", ""),
+                    "type": c.get("type_code", "")})
+    return {"code": code, "cards": sorted(out, key=lambda r: r["title"])}
 
 
 def write_checks(con, table):
-    """table: {code: {title: [owned, note?]}} for owned products: how many of that product's copies you have.
+    """table: {code: {title: [owned, note?]}} for manually added sets: how many of that set's copies you have.
     owned null removes the check (back to assuming the set is complete)."""
-    got = {code: g for code, _, g in owned.product_cards(con)}
+    got = dict(owned.product_cards(con))
     old = owned.set_checks(con)
     before, after = [], []
     for code, rows in table.items():
         if code not in got:
-            raise ValueError(f"{code!r} isn't an owned set")
+            raise ValueError(f"{code!r} isn't a manually added set")
         for t, pair in rows.items():
             if t not in got[code]:
                 raise ValueError(f"{t!r} isn't in {code}")
@@ -229,15 +228,15 @@ def write_checks(con, table):
 
 def cards_catalogue():
     """Every card title, for Cards → Manually added: latest printing's details, every set it comes in (sets: codes),
-    plus owned copies now, and before any manually added or removed (base)."""
+    plus owned copies now, before any manually added or removed (base: the photos' and the manually added sets'),
+    where they come from (parts: pool.card_parts) and the copies the photos show (seen)."""
     packs, sets = {p["code"]: p["name"] for p in nrdb.packs()}, card_sets()
     with reading() as con:
         coll = owned.collection(con)
-        cp, base = owned.card_pool(con, coll), owned.from_sets_and_binders(con, coll)[0]
+        cp, base = owned.card_pool(con, coll), owned.base_copies(con, coll)
     return [{"title": t, "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"],
              "pack": packs.get(c["pack_code"], c["pack_code"]), "sets": sorted(sets.get(t, ())), "base": base.get(t, 0),
              "owned": cp[t]["copies"] if t in cp else 0,
-             "sources": cp[t]["sources"] if t in cp else "",
              "parts": cp[t]["parts"] if t in cp else [],
              "seen": cp[t]["seen"] if t in cp else 0}
             for t, c in sorted(nrdb.latest().items())]

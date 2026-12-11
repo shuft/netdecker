@@ -1,6 +1,6 @@
 """The collection database: made and upgraded, a reading imported (hand fixes kept, corrections flagged), a batch's
-cards per pocket and one pocket's own number, its unchecked cards, and what you own worked out from sets, binders and
-singles; the Sets and Singles pages' writes."""
+cards per pocket and one pocket's own number, its unchecked cards, and what you own worked out from the photos, the
+manually added sets and the singles; the Sets and Singles pages' writes."""
 import csv, json, os, shutil, sqlite3, tempfile, time, unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -117,7 +117,8 @@ class SchemaTest(unittest.TestCase):
         old.commit()
         old.close()
         con = db.connect(path)
-        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0], "6")
+        self.assertEqual(con.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0],
+                         str(db.SCHEMA_VERSION))
         self.assertEqual(db.rows(con, "SELECT * FROM singles ORDER BY title"), [
             {"title": "Hedge Fund", "code": "", "copies": -1, "note": "lost", "updated_at": "2026-01-02T10:00:00"},
             {"title": "Wotan", "code": "", "copies": 2, "note": "bought", "updated_at": "2026-01-01T10:00:00"}])
@@ -788,8 +789,9 @@ class OwnedCardsTest(unittest.TestCase):
                           {"batch": "oc-two", "name": "Binder Two", "copies": 1, "hand": 0},   # one taken off by hand
                           {"removed": -1}]),
             "Enigma": (2, [{"batch": "oc-two", "name": "Binder Two", "copies": 2, "hand": 1}]),   # a correction
-            "Hedge Fund": (3, [{"set": "sg", "name": "System Gateway", "copies": 3}]),   # in a set you own: the set
-            "Sure Gamble": (5, [{"set": "sg", "name": "System Gateway", "copies": 3}, {"added": 2}])})   # counts; and two singles
+            "Hedge Fund": (4, [{"batch": "oc-one", "name": "Binder One", "copies": 1, "hand": 0},   # the photos, plus
+                               {"set": "sg", "name": "System Gateway", "copies": 3}]),   # a manually added set
+            "Sure Gamble": (5, [{"set": "sg", "name": "System Gateway", "copies": 3}, {"added": 2}])})   # and two singles
 
     def test_the_sources_add_up_and_the_totals_match_the_card_pool(self):
         cp = pool.card_pool(self.con)
@@ -806,7 +808,8 @@ class OwnedCardsTest(unittest.TestCase):
 
 
 class OwnedTest(unittest.TestCase):
-    """What you own: a set's cards, binder singles (titles no owned set has), singles added or taken off."""
+    """What you own: the photos' copies, plus a manually added set's, plus the copies manually added or removed. Nothing
+    is shared out between them."""
 
     def setUp(self):
         self.con = fresh_db()
@@ -826,10 +829,14 @@ class OwnedTest(unittest.TestCase):
         finally:
             shutil.rmtree(paths.RUNS / "owned-test")
         cp = pool.card_pool(self.con)
-        self.assertEqual(cp["Hedge Fund"]["copies"], 2 * self.core["Hedge Fund"] - 1)
-        self.assertEqual(cp["Wotan"]["copies"], 2 + 1)  # in no owned set: the pockets count, and one added
-        self.assertEqual(cp["Snare!"]["copies"], 2 * self.core["Snare!"])  # in core: the set counts, not the pocket
-        self.assertEqual(cp["Snare!"]["seen"], 1)
+        self.assertEqual(cp["Hedge Fund"]["copies"], 2 * self.core["Hedge Fund"] - 1)  # the set, one removed
+        self.assertEqual(cp["Wotan"]["copies"], 2 + 1)  # the pockets, and one added
+        self.assertEqual(cp["Snare!"]["copies"], 2 * self.core["Snare!"] + 1)  # in core and in a pocket: both count
+        self.assertEqual((cp["Snare!"]["seen"], cp["Snare!"]["parts"]),
+                         (1, [("binder", "", 1), ("set", "core", 2 * self.core["Snare!"])]))
+        self.assertEqual(pool.base_copies(self.con)["Snare!"], 2 * self.core["Snare!"] + 1)
+        self.assertEqual(pool.base_copies(self.con)["Hedge Fund"], 2 * self.core["Hedge Fund"])  # before the singles
+        self.assertEqual(cp["Wotan"]["parts"], [("binder", "", 2), ("added", "", 1)])
         self.assertNotIn("Wyrm", {t for t, r in cp.items() if r["side"] == "corp"})
 
     def test_set_checks_count_the_copies_you_said_you_have(self):

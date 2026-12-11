@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Which sets the photos show: per batch against the sets you own (suggest), or for the whole collection from the
-photos alone (recognise), their missing cards less the copies manually added in that set.
+"""Which sets the photos show: per batch against the manually added sets (suggest), or for the whole collection from
+the photos alone (recognise), their missing cards less the copies manually added in that set.
 
 Usage: suggest_sets.py <batch-slug> [--json] [--pretend-unowned code,code]
        suggest_sets.py --photos [<batch-slug>] [--json]
@@ -9,17 +9,17 @@ Usage: suggest_sets.py <batch-slug> [--json] [--pretend-unowned code,code]
   --photos      the sets the photos show, with their missing cards (recognise): every batch, or the one given.
                 Opens the database read-only (db.read_only): NETDECKER_DB and NETDECKER_NRDB say which.
 
-suggest(con, batch): what a batch adds to the sets you own.
-  1. Cards an owned product already contains are "already owned". If the batch
-     shows more copies of a card (what its pockets hold) than the owned
-     copies, that's a hint of a second copy of the set ("extra copies").
+suggest(con, batch): what a batch adds to the manually added sets.
+  1. Cards a manually added set contains are "already owned". If the batch
+     shows more copies of a card (what its pockets hold) than the manually
+     added sets give, that's a hint of a second copy of the set ("extra copies").
   2. The rest are explained greedily by packs you don't own: each round picks
      the pack covering most remaining titles, weighting titles printed only in
      that pack (strong evidence) above reprinted ones.
   3. Whatever is left (no pack covers 2+ titles, nothing unique) is listed as
      likely singles or misreads.
 
-recognise(con, batch=None): the sets the photos show, from the photos alone (the products you own aren't read).
+recognise(con, batch=None): the sets the photos show, from the photos alone (the manually added sets aren't read).
   Copies: each counted pocket's (db.COUNTED) own number of cards, else its batch's cards per pocket; the cards behind
   the front one are taken to be the same printing. Corrections aren't photos: not counted.
   1. Settled pockets: a title printed in one pack, or a pocket whose printing (the close-up read's, or a hand fix) is
@@ -58,12 +58,11 @@ def suggest(con, batch_slug, pretend_unowned=()):
     cycles = {c["code"]: c["name"] for c in nrdb.cycles()}
     products = [dict(r) for r in con.execute("SELECT code, kind, count FROM products") if r["code"] not in pretend_unowned]
     owned_packs = {r["code"]: r["count"] for r in products if r["kind"] == "pack"}
-    pool = {t: r["copies"] for t, r in owned.card_pool(con).items()}
-    if pretend_unowned:  # recompute copies without the pretend-unowned packs
-        pool = defaultdict(int)
-        for c in cards:
-            if c["pack_code"] in owned_packs:
-                pool[c["title"]] += c["quantity"] * owned_packs[c["pack_code"]]
+    pool = defaultdict(int)  # the copies the manually added sets give (the pretend-unowned packs left out)
+    for code, got in owned.product_cards(con):
+        if code not in pretend_unowned:
+            for t, q in got.items():
+                pool[t] += q
 
     title_packs, pack_titles, qty = defaultdict(set), defaultdict(set), defaultdict(dict)
     for c in cards:
@@ -76,7 +75,7 @@ def suggest(con, batch_slug, pretend_unowned=()):
     for t in batch:
         if title_packs[t] & set(owned_packs):
             already.append(t)
-            if held[t] > pool.get(t, 0):  # more copies than owned: maybe a second copy of an owned set
+            if held[t] > pool.get(t, 0):  # more copies than the sets give: maybe a second copy of a set
                 for p in title_packs[t] & set(owned_packs):
                     extra[p].append(t)
         else:
