@@ -328,7 +328,7 @@ $("updlg").addEventListener("close", () => {
   else {
     file = null; $("zip").value = "";
     if (upDone) {   // closed after a failed save: the photos stay
-      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The copies in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
+      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The copies in each pocket, side and hints weren't saved: set them on the batch in Imported.`, "err");
       upDone = null; loadBatches();
     }
   }
@@ -379,10 +379,10 @@ async function afterUpload(andProcess) {   // the zip is in: cards per pocket (k
   const more = skipped ? ` ${skipped} other file${skipped > 1 ? "s" : ""} skipped.` : "";
   if (andProcess) {
     const r = await startProcess(name, upSide, upHints);
-    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Imported.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
   } else {
     const r = await saveHints(name, upSide, upHints);
-    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Import history.`
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Imported.`
       : `${nPhotos(photos)} uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
   }
   await loadBatches();
@@ -439,7 +439,7 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
     <span></span><span class="checkrow"><label class="check"><input type="checkbox" class="switch" role="switch" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
       class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
-    ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
+    ${tipBox(where, "narrow", "Only turn on if you're sure: cards from any other faction or set won't be recognised.")}`;
 }
 function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share
   return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
