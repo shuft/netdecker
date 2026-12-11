@@ -343,7 +343,7 @@ def prepare(out, s, prompt, effort, mine=None):
     if had != want and reads:
         for p in reads:
             p.unlink()
-        print(f"the request has changed since {out.name}'s photos were read: reading all {len(reads)} again", flush=True)
+        print(f"the request has changed since {out.name}'s photos were processed: processing all {len(reads)} again", flush=True)
     f.write_text(json.dumps(want, indent=1) + "\n")
 
 
@@ -403,8 +403,8 @@ def main():
 
     with ThreadPoolExecutor(max_workers=parallel) as pool:
         list(pool.map(one, todo))
-    print(f"{out.name}: {counts['ok']} read, {counts['bad']} unreadable replies, {counts['err']} failed requests, "
-          f"{len(photos) - len(todo)} already read", flush=True)
+    print(f"{out.name}: {counts['ok']} processed, {counts['bad']} unusable replies, {counts['err']} failed requests, "
+          f"{len(photos) - len(todo)} already processed", flush=True)
     if todo and counts["err"] == len(todo):
         sys.exit(2)
 

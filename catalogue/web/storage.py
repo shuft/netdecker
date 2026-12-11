@@ -6,7 +6,7 @@ from pathlib import Path
 
 import db, paths
 
-LABELS = {"db": "Collection database", "photos": "Photos", "runs": "Reading results", "nrdb": "NetrunnerDB data",
+LABELS = {"db": "Collection database", "photos": "Photos", "runs": "Recognition results", "nrdb": "NetrunnerDB data",
           "images": "Card pictures"}
 
 

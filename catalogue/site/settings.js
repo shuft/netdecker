@@ -14,7 +14,7 @@ const SHOLDS = {   // Storage's (?) popovers: what each place holds
     + "Netdecker keeps a backup copy made after every change, and in a backups folder the collection as it was at the "
     + "end of each of the last 14 days with changes. The size shown includes them.",
   photos: "The photos you upload, a folder per batch. Deleting a batch deletes its folder.",
-  runs: "What the AI read from each photo, and the thumbnails the Review screen shows. Deleting a batch deletes them too.",
+  runs: "What the AI recognised on each photo, and the thumbnails the Review screen shows. Deleting a batch deletes them too.",
   nrdb: "The cards, sets and decklists downloaded from NetrunnerDB. Refresh now, in the NetrunnerDB section, downloads them again.",
   images: "Card pictures for the deck browser, downloaded from NetrunnerDB when new cards arrive." };
 const efforts = (s) => s.split(",").map((x) => x.trim()).join(",");
@@ -160,13 +160,13 @@ $("o_list").onclick = async () => {
 $("otest").onclick = async () => {
   const batch = $("o_batch").value;
   $("otest").disabled = true; $("ores").hidden = false;
-  $("ores").innerHTML = `<p class="muted">Reading a photo of ${esc(batch)}… This can take a few minutes if the server has to load the model first.</p>`;
+  $("ores").innerHTML = `<p class="muted">Processing a photo of ${esc(batch)}… This can take a few minutes if the server has to load the model first.</p>`;
   try {
     const j = await api("api/settings/test", { ...oform(), batch });
-    $("ores").innerHTML = `<p><b>${esc(j.photo)}</b> · read in ${j.seconds} s${j.tokens ? ` · ${j.tokens.toLocaleString()} tokens` : ""} · effort ${esc(j.effort)}</p>
+    $("ores").innerHTML = `<p><b>${esc(j.photo)}</b> · processed in ${j.seconds} s${j.tokens ? ` · ${j.tokens.toLocaleString()} tokens` : ""} · effort ${esc(j.effort)}</p>
       ${j.parsed ? `<p>Recognised ${j.matched.length}: ${esc(j.matched.join(", ") || "none")}</p>
-        ${j.unmatched.length ? `<p class="muted">Read but not recognised as a card: ${esc(j.unmatched.join(" · "))}</p>` : ""}`
-        : `<p class="bad">The answer wasn't in the form the app needs, so this photo would count as unread.</p>`}
+        ${j.unmatched.length ? `<p class="muted">Not recognised as a card: ${esc(j.unmatched.join(" · "))}</p>` : ""}`
+        : `<p class="bad">The answer wasn't in the form the app needs, so nothing on this photo would be recognised.</p>`}
       ${j.limited ? `<p class="muted">${esc(j.limited)}</p>` : ""}
       <details><summary>The reply</summary><pre>${esc(j.reply)}</pre></details>
       <details><summary>The prompt</summary><pre>${esc(j.prompt)}</pre></details>`;

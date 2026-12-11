@@ -123,7 +123,7 @@ def start_batch(name, side="", hints=None):
         raise ValueError(f"no photo folder named {name!r}")
     other = running_batch()
     if other:
-        raise ValueError(f"already reading {other!r}; one batch at a time")
+        raise ValueError(f"Already processing {other}: one batch at a time")
     with reading() as con:
         _, s, template = merged_settings(saved_settings(con), {})
     if hints is None:  # the ones saved, less any faction of the other side (the side may have just changed)
@@ -264,7 +264,7 @@ def write_corrections(con, name, changes, note, keep=()):
             raise ValueError(f"no card called {t!r}")
         n = int(n)
         if not -99 <= n <= 99 or read.get(t, 0) + n < 0:
-            raise ValueError(f"{t}: {read.get(t, 0)} read from the photos, so the change must be "
+            raise ValueError(f"{t}: {read.get(t, 0)} recognised on the photos, so the change must be "
                              f"{-read.get(t, 0)} to 99")
         if n == net.get(t, 0):
             continue
@@ -311,7 +311,7 @@ def set_pocket_cards(name, cards):
     if not NAME_OK.match(name) or not (photos.is_dir() or row):
         raise ValueError(f"no photo batch named {name!r}")
     if name in BUSY:
-        raise ValueError(f"{name!r} is being read; wait for it to finish")
+        raise ValueError(f"{name} is being processed: wait for it to finish")
     keep = lambda: (work / db.POCKET_CARDS_FILE).write_text(f"{cards}\n")  # noqa: E731  (a bad file too)
     if not row:  # not read yet: for its first import
         was = pending_pocket_cards(work)

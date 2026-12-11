@@ -458,7 +458,7 @@ class PocketCardsTest(BatchCase):
             batches.set_pocket_cards("No Such Batch", 2)
         BUSY.add(self.name)
         try:
-            with self.assertRaisesRegex(ValueError, "being read"):
+            with self.assertRaisesRegex(ValueError, "being processed"):
                 batches.set_pocket_cards(self.name, 2)
         finally:
             BUSY.discard(self.name)
@@ -515,7 +515,7 @@ class OwnPocketCardsTest(BatchCase):
         finally:
             with writing() as con:
                 con.execute("DELETE FROM products")
-        with writing() as con, self.assertRaisesRegex(ValueError, "Ice Wall: 5 read from the photos"):
+        with writing() as con, self.assertRaisesRegex(ValueError, "Ice Wall: 5 recognised on the photos"):
             batches.write_corrections(con, self.name, {"Ice Wall": -6}, "")
         with mock.patch("builtins.print") as out, reading() as con:
             db.report(con)
@@ -581,7 +581,7 @@ class OwnPocketCardsTest(BatchCase):
             self.fix("r1c3", cards=2)
         BUSY.add(self.name)
         try:
-            with self.assertRaisesRegex(ValueError, "being read"):
+            with self.assertRaisesRegex(ValueError, "being processed"):
                 self.fix("r1c1", cards=2)
         finally:
             BUSY.discard(self.name)

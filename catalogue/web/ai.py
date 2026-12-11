@@ -70,7 +70,7 @@ def save_hints(name, side, hints):
     if not NAME_OK.match(name) or not (paths.PHOTOS / name).is_dir():
         raise ValueError(f"no photo folder named {name!r}")
     if name in BUSY:
-        raise ValueError(f"{name!r} is being read; wait for it to finish")
+        raise ValueError(f"{name} is being processed: wait for it to finish")
     hints = check_hints(side, hints)
     work = paths.work(name)
     work.mkdir(parents=True, exist_ok=True)
