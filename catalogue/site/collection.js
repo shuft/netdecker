@@ -1317,7 +1317,7 @@ function renderPanel() {
       <span class="grow"></span><button class="btn" data-pp="discard" id="pp-discard" hidden>Discard &amp; close</button><button class="btn primary" data-pp="save" id="pp-save"${needsCheck(k) ? "" : " disabled"}>${k.state === "review" ? "Confirm" : "Save"}</button></div>
     <div class="msgline" id="pp-msg"></div>
     </div></div>
-    <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>What was read</summary><ul class="preads">${(k.reads || []).map((r) =>
+    <details class="readsbox"${k.state === "voted" && !flag ? "" : " open"}><summary>Recognised</summary><ul class="preads">${(k.reads || []).map((r) =>
       `<li><span class="who">${{ low: "Whole photo, 1st read", medium: "Whole photo, 2nd read", xhigh: "Whole photo, 3rd read", crop: "The card on its own" }[r.run] || esc(r.run)}</span>
         “${esc(r.read || "nothing")}”${r.title ? ` → ${esc(r.title)}` : r.read ? " → not recognised as a card" : ""}</li>`).join("") || "<li>Nothing was read here.</li>"}</ul></details>`);
   const zoomed = document.querySelector("#pzoom img"); if (zoomed) zoomed.onload = () => applyZoom();
