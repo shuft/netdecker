@@ -56,3 +56,14 @@ input.switch:checked::before { background: #fff; transform: translateX(14px); }
 input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input.switch:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { input.switch, input.switch::before { transition: none; } }
+@media (forced-colors: active) {   /* high contrast: system colours only, so the knob and the on state still show */
+  input.switch { forced-color-adjust: none; background: Canvas; border-color: CanvasText; }
+  input.switch::before { background: CanvasText; }
+  input.switch:checked { background: Highlight; border-color: Highlight; }
+  input.switch:checked::before { background: HighlightText; }
+  input.switch:focus-visible { outline-color: CanvasText; }
+  input.switch:disabled { border-color: GrayText; }
+  input.switch:disabled::before { background: GrayText; }
+  input.switch:disabled:checked { background: GrayText; }
+  input.switch:disabled:checked::before { background: Canvas; }
+}

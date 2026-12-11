@@ -24,12 +24,20 @@ aside > section:not([hidden]) ~ section { margin-top: 18px; }
 label.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line);
   border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
 label.chip:hover { border-color: var(--muted); }
-label.chip:has(input:checked) { background: var(--own); border-color: var(--accent); color: var(--ink); }
+label.chip:is(.on, :has(input:checked)) { background: var(--own); border-color: var(--accent); color: var(--ink); }
 label.chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+@supports not selector(:has(a)) { label.chip:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; } }
 label.chip input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
   clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 label.chip .fnum { color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { label.chip { transition: none; } }
+@media (forced-colors: active) {   /* high contrast: system colours only, a picked chip filled with the highlight */
+  label.chip { forced-color-adjust: none; background: Canvas; border-color: CanvasText; color: CanvasText; }
+  label.chip:hover { border-color: Highlight; }
+  label.chip:is(.on, :has(input:checked)) { background: Highlight; border-color: Highlight; color: HighlightText; }
+  label.chip .fnum { color: inherit; }
+  label.chip:has(input:focus-visible) { outline-color: CanvasText; }
+}
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 select, input[type=search], input[type=number], input[type=date] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--field); color: var(--ink); }
 select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer;
