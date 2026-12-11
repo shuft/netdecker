@@ -36,7 +36,7 @@
 
 <main id="main" hidden>
   <div id="view-add" hidden>
-    <nav class="subtabs" id="addtabs"><a href="#binders" data-sub="new">New import</a><a href="#binders/history" data-sub="history">Import history<span class="n" id="hcount"></span></a></nav>
+    <nav class="subtabs" id="addtabs"><a href="#binders" data-sub="new">New import</a><a href="#binders/history" data-sub="history">Imported<span class="n" id="hcount"></span></a></nav>
     <div id="add-new">
     <div class="drop" id="drop">
       <div id="pick">
@@ -50,7 +50,7 @@
       <datalist id="setlist"></datalist>
     </div>
     <p class="aside">You can also copy photos straight into a new folder inside the <code>Photos</code> folder on the
-      server. The folder then shows up in Import history as a batch.</p>
+      server. The folder then shows up in Imported as a batch.</p>
     </div>
     <div id="add-history" hidden>
       <div class="listhead"><span class="n" id="bcount"></span>
@@ -60,7 +60,7 @@
     </div>
   </div>
   <div id="view-batch" hidden>
-    <p class="aside crumb"><a class="back" href="#binders/history">← Import history</a></p>
+    <p class="aside crumb"><a class="back" href="#binders/history">← Imported</a></p>
     <div class="rhead"><h2 id="rtitle"></h2><span class="n" id="rmeta"></span></div>
     <nav class="subtabs" id="rtabs"><a data-rtab="photos">Photos</a><a data-rtab="cards">Cards</a></nav>
     <div id="rphotos">
@@ -89,7 +89,7 @@
               <span><i class="check"></i>To check</span>
               <span><i class="mine"></i>Manually changed</span>
               <span><i class="empty"></i>Empty sleeve</span>
-              <span><i class="bang">!</i>Close-up disagrees</span>
+              <span><i class="bang">!</i>Counted - needs verification</span>
             </section>
           </div>
           <div class="gbar" id="gbar" hidden>
@@ -117,7 +117,7 @@
       are how many copies of each card are in this batch.</p>
     <div class="toolbar">
       <input type="search" id="bq" placeholder="Filter cards, or find one to add">
-      <label><input type="checkbox" id="bfixed"> Manually changed only</label>
+      <label><input type="checkbox" class="switch" role="switch" id="bfixed"> Manually changed only</label>
     </div>
     <section id="bcards"></section>
     <section id="bother" hidden></section>
@@ -134,7 +134,7 @@
     <section class="fsets" id="switchnote" hidden></section>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Filter sets">
-      <label><input type="checkbox" id="ownedOnly"> Manually added only</label>
+      <label><input type="checkbox" class="switch" role="switch" id="ownedOnly"> Manually added only</label>
       <button type="button" class="tip" popovertarget="tip_msets" aria-label="About manually added sets">?</button>
     </div>
     <div popover id="tip_msets" class="tipbox">Sets that aren't in your binders. Their cards count on top of your photos.</div>
@@ -194,7 +194,7 @@
       <span class="label"><label for="zipname">Batch name</label><button type="button" class="tip"
         popovertarget="tip_up_name" aria-label="About the batch name">?</button></span>
       <input type="text" id="zipname" maxlength="61">
-      <div popover id="tip_up_name" class="tipbox">The batch name is shown in Import history. Use letters, numbers,
+      <div popover id="tip_up_name" class="tipbox">The batch name is shown in Imported. Use letters, numbers,
         spaces, - and _.</div>
       <div class="hfields" id="uphints"></div>
     </div>

@@ -55,7 +55,7 @@ section h2 .quick { margin-left: auto; display: flex; gap: 6px; }
 .schip button:hover { color: var(--ink); }
 .setchips input[type=text] { flex: 1; min-width: 160px; }
 label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
-label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+label.check input:not(.switch) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .hgrid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 14px; align-items: center; padding: 16px 0; }
 .hgrid .label, .hgrid label:not(.check) { color: var(--muted); }
 .hgrid .checkrow { display: flex; align-items: center; }

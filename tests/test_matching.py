@@ -1,7 +1,7 @@
 """Turning what a read says into cards: matching titles (within a batch's side, factions and sets), identities named
 without their subtitle, the printing from a close-up, labels lined up with the photo's grid, and the vote placed in
 pockets."""
-import json, shutil, tempfile, unittest
+import json, shutil, subprocess, tempfile, unittest
 from collections import Counter
 from pathlib import Path
 
@@ -155,6 +155,31 @@ class SlugTest(unittest.TestCase):
             sh = subprocess.run(["bash", "-c", "printf '%s' \"$1\" | tr 'A-Z ' 'a-z-'", "-", name],
                                 capture_output=True, text=True).stdout
             self.assertEqual(slug(name), sh, name)
+
+
+@unittest.skipUnless(shutil.which("node"), "node isn't installed")
+class TodoReasonTest(unittest.TestCase):
+    """The collection page's To check list (collection.js todoReason), run in node: the few words for why a pocket is
+    on it come from the first part of its flag that says, for the flags validate.py writes."""
+
+    def test_the_reason_follows_the_flag(self):
+        src = (support.CAT / "site" / "collection.js").read_text()
+        start = src.index("function todoReason(k)")
+        fn = src[start:src.index("\n}\n", start) + 2]
+        cases = [
+            ({"state": "review", "flag": "close-up read: Enigma"}, "unsure which card"),
+            ({"state": "voted", "flag": "close-up read: no card"}, "close-up shows no card"),
+            ({"state": "voted", "flag": "close-up read: Enigma"}, "close-up shows another card"),
+            ({"state": "voted", "flag": "the photo shows an empty sleeve here"}, "photo shows an empty sleeve"),
+            ({"state": "voted", "flag": "accepted, but which pocket it's in isn't clear"}, "not placed on the photo"),
+            ({"state": "voted", "flag": validate.SETTLED + "; the photo shows an empty sleeve here"}, "photo shows an empty sleeve"),
+            ({"state": "voted", "flag": "close-up read: no card; the photo shows an empty sleeve here"}, "close-up shows no card"),
+            ({"state": "voted", "flag": "something new"}, "needs verification"),
+        ]
+        js = fn + f"\nconsole.log(JSON.stringify({json.dumps([k for k, _ in cases])}.map(todoReason)));"
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), [want for _, want in cases])
 
 
 if __name__ == "__main__":

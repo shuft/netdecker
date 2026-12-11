@@ -135,8 +135,8 @@ function buildFactionFilters() {
   for (const d of sideDecks()) if (inScope(d)) counts[factionOf(d)] = (counts[factionOf(d)] || 0) + 1;
   const fs = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
   $("factions").innerHTML = fs.map((f) => `
-    <label class="row"><input type="checkbox" value="${f}" ${state.factions.has(f) ? "checked" : ""}>
-      <span class="dot" data-f="${esc(f)}"></span>${FACTION_NAMES[f] || f}
+    <label class="chip${state.factions.has(f) ? " on" : ""}"><input type="checkbox" value="${esc(f)}" ${state.factions.has(f) ? "checked" : ""}>
+      <span class="dot" data-f="${esc(f)}"></span>${esc(FACTION_NAMES[f] || f)}
       <span class="fnum">${counts[f]}</span></label>`).join("");
 }
 
@@ -249,6 +249,7 @@ seg("side", "side", String, true);
 seg("miss", "miss", Number, false);
 $("factions").addEventListener("change", (e) => {
   e.target.checked ? state.factions.add(e.target.value) : state.factions.delete(e.target.value);
+  e.target.closest("label").classList.toggle("on", e.target.checked);   // the chip's look, where :has() isn't supported
   buildIdentityFilter(); refresh(false);
 });
 $("identity").addEventListener("change", (e) => { state.identity = e.target.value; refresh(false); });

@@ -328,7 +328,7 @@ $("updlg").addEventListener("close", () => {
   else {
     file = null; $("zip").value = "";
     if (upDone) {   // closed after a failed save: the photos stay
-      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The copies in each pocket, side and hints weren't saved: set them on the batch in Import history.`, "err");
+      upMsg(`${nPhotos(upDone.photos)} uploaded as “${upDone.name}”. The copies in each pocket, side and hints weren't saved: set them on the batch in Imported.`, "err");
       upDone = null; loadBatches();
     }
   }
@@ -379,10 +379,10 @@ async function afterUpload(andProcess) {   // the zip is in: cards per pocket (k
   const more = skipped ? ` ${skipped} other file${skipped > 1 ? "s" : ""} skipped.` : "";
   if (andProcess) {
     const r = await startProcess(name, upSide, upHints);
-    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Import history.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”. Processing has started: follow it in Imported.${more}` : `${nPhotos(photos)} uploaded as “${name}”, but processing didn't start: ${r.error}`, r.ok ? "ok" : "err");
   } else {
     const r = await saveHints(name, upSide, upHints);
-    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Import history.`
+    upMsg(r.ok ? `${nPhotos(photos)} uploaded as “${name}”.${more} To process them, find the batch in Imported.`
       : `${nPhotos(photos)} uploaded as “${name}”, but the factions, sets and note weren't saved: ${r.error}`, r.ok ? "ok" : "err");
   }
   await loadBatches();
@@ -437,9 +437,9 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
     ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI read the cards.")}
     ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
-    <span></span><span class="checkrow"><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
+    <span></span><span class="checkrow"><label class="check"><input type="checkbox" class="switch" role="switch" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
       class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
-    ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
+    ${tipBox(where, "narrow", "Only turn on if you're sure: cards from any other faction or set won't be recognised.")}`;
 }
 function batchRows(side, hints, where, cards) {   // the rows the upload and Edit pop-ups share
   return `${tipLabel(where, "side", "Cards are", "About the side")}<span class="seg" data-hside>${["corp", "runner", ""].map((s) => `<button type="button" data-side="${s}"${s === side ? ' class="on"' : ""}>${SIDE_NAMES[s]}</button>`).join("")}</span>
@@ -594,7 +594,7 @@ function poll(name) {
       card.querySelector(".fill").style.width = Math.min(100, 100 * done / total) + "%";
       const last = (s.log.filter((l) => l.trim()).pop() || "").slice(0, 300);
       card.querySelector(".log").textContent = pass >= 0 ? `Reading the photos, round ${pass + 1} of 3: ${runs[pass]} of ${s.photos} done`
-        : "Reading each card on its own, then counting up";
+        : "Processing each card, then counting";
       card.querySelector(".log").title = last;   // the last line of the processing log, for when something goes wrong
     } else if (s.running && !card) await loadBatches();
     if (!s.running) {
@@ -1130,6 +1130,16 @@ function flagWords(f, k) {
   if (f.startsWith("accepted, but")) return "Recognised, but not placed on the photo.";
   return f;
 }
+function todoReason(k) {   // why a pocket is in To check, in a few words: from the first part of its flag that says (flags join with "; ")
+  if (k.state === "review") return "unsure which card";
+  for (const f of (k.flag || "").split("; ")) {
+    if (f === "close-up read: no card") return "close-up shows no card";
+    if (f.startsWith("close-up read: ")) return "close-up shows another card";
+    if (f === "the photo shows an empty sleeve here") return "photo shows an empty sleeve";
+    if (f === "accepted, but which pocket it's in isn't clear") return "not placed on the photo";
+  }
+  return "needs verification";
+}
 function fillTitles() {   // every card title, for the pocket editor's Card box
   if ($("alltitles").options.length || !CARDLIST || !CARDLIST.length) return;
   $("alltitles").innerHTML = CARDLIST.map((c) => `<option value="${esc(c.title)}"></option>`).join("");
@@ -1361,7 +1371,7 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         ${pickSet(k) ? `<b>${esc(k.title)}: pick its set</b><span>${esc(photo)} · ${esc(posWords(k.pos))}</span>`
           : `<b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
-        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span>`}</button>`).join("")}</div>` : "")
+        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${todoReason(k)}</span>`}</button>`).join("")}</div>` : "")
     // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
         <p>${esc(c.review)}</p>
@@ -1537,8 +1547,8 @@ $("pdrawer").addEventListener("click", (e) => {   // Turn left / Turn right, in 
 function renderGbar() {
   const two = GED.pages.length === 2, turned = !!GED.turn;
   $("gread").textContent = turned ? "Save and read this photo again" : "Save and read these cards again";
-  $("greadhint").textContent = turned ? "Reads the whole photo again, then each card on its own: about 2 minutes."
-    + (GED.touched || GED.hand ? "" : " Leave the grid as it is and the new reads will find the pockets.") : "Reads each card in the grid on its own, about 10 seconds a card.";
+  $("greadhint").textContent = turned ? "Processes the photo again, then each card: about 2 minutes."
+    + (GED.touched || GED.hand ? "" : " Leave the grid as it is and processing finds the pockets again.") : "Processes each card in the grid: about 10 seconds a card.";
   $("gsave").hidden = turned; $("gacts").classList.toggle("one", turned);   // a turned photo has to be read again
   $("gpages").querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.pages === GED.pages.length));
   const sel = (p, k) => `<select data-page="${p}" data-k="${k}">${[1, 2, 3].map((n) => `<option${GED.pages[p][k] === n ? " selected" : ""}>${n}</option>`).join("")}</select>`;
