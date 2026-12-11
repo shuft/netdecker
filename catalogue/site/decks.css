@@ -13,8 +13,9 @@
 }
 .layout { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 52px); }
 aside { background: var(--panel); border-right: 1px solid var(--line); padding: 16px; position: sticky; top: 0; align-self: start; height: calc(100vh - 52px); overflow: auto; }
-aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; }
-aside h2:first-child { margin-top: 0; }
+aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+/* the filters: one section each (a heading and its control). The same gap after every section shown, none above the first. */
+aside > section:not([hidden]) ~ section { margin-top: 18px; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { flex: 1; border: 0; background: none; padding: 7px 0; font: inherit; cursor: pointer; color: var(--muted); }
 .seg button.on { background: var(--accent); color: #fff; }
@@ -113,7 +114,6 @@ main { padding: 16px 20px; }
 .desc { white-space: pre-line; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
 a { color: var(--accent); }
 /* assembled decks */
-aside > [hidden] + h2 { margin-top: 0; }
 .hint { color: var(--muted); font-size: 13px; }
 .asmbtn { border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 6px; padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 .asmbtn.on { background: var(--accent); color: #fff; }

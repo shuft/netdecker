@@ -28,56 +28,68 @@
 </div>
 <div class="layout">
   <aside>
-    <div id="freebox" hidden>
+    <section id="freebox" hidden>
       <h2>Constructed decks</h2>
       <div class="seg" id="freeasm">
         <button data-v="0">Keep constructed</button>
         <button data-v="1">Deconstruct</button>
       </div>
       <div class="hint" id="freehint"></div>
-    </div>
+    </section>
 
+    <section>
     <h2>Side</h2>
     <div class="seg" id="side">
       <button data-v="runner" class="on">Runner</button>
       <button data-v="corp">Corp</button>
     </div>
+    </section>
 
-    <div id="missbox">
+    <section id="missbox">
     <h2>Cards missing</h2>
     <div class="seg" id="miss">
       <button data-v="0" class="on">None</button>
       <button data-v="1">Up to 1</button>
       <button data-v="2">Up to 2</button>
     </div>
-    </div>
+    </section>
 
+    <section>
     <h2>Faction</h2>
     <div id="factions"></div>
+    </section>
 
+    <section>
     <h2>Identity</h2>
     <select id="identity"></select>
+    </section>
 
+    <section>
     <h2>Published</h2>
     <div class="dates">
       <label for="from">From</label><input type="date" id="from">
       <label for="to">To</label><input type="date" id="to">
     </div>
+    </section>
 
+    <section>
     <h2>Minimum popularity (♥ + ▲)</h2>
     <input type="number" id="minscore" min="0" value="0">
+    </section>
 
+    <section>
     <h2>Filter</h2>
     <input type="search" id="q" placeholder="Filter decks by name or card">
+    </section>
 
-    <div id="sortbox">
+    <section id="sortbox">
     <h2>Sort</h2>
     <select id="sort">
       <option value="score">Most popular</option>
       <option value="new">Newest</option>
       <option value="old">Oldest</option>
     </select>
-    </div>
+    </section>
   </aside>
   <main>
     <nav class="subtabs" id="dtabs"><a href="#all" data-mode="decks">All decks</a><a href="#constructed" data-mode="assembled">Constructed<span class="n" id="asmcount"></span></a></nav>
