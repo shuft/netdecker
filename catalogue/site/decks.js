@@ -1,4 +1,4 @@
-/* The deck browser: All decks, Constructed and Most wanted, from window.CARDS and window.DECKS (api/decks.js,
+/* The deck browser: All decks, Constructed and Most wanted, from window.CARDS, DECKS and BINDERS (api/decks.js,
    worked out from the collection when the page asks). Uses common.js ($, esc, api). */
 if (!window.DECKS) {
   document.getElementById("offline").hidden = false;
@@ -326,7 +326,7 @@ const TYPE_NAMES = { agenda: "Agendas", asset: "Assets", upgrade: "Upgrades", op
   event: "Events", hardware: "Hardware", resource: "Resources", program: "Programs" };
 const SYMBOLS = { "[credit]": "¢", "[click]": "⏱", "[subroutine]": "↳", "[recurring-credit]": "¢↻", "[trash]": "🗑",
   "[mu]": "MU", "[link]": "link", "[interrupt]": "⚡" };
-const BINDER = (b) => b.replace("binder-", "Binder ");
+const BINDER = (b) => (window.BINDERS || {})[b] || b;   // a binder's name (its batch's), by its slug
 const IMG = (c) => `img/${c.code}.jpg`;
 
 function cardText(c) {

@@ -199,7 +199,7 @@ class ConstructedTest(unittest.TestCase):
     def test_a_constructed_deck_is_in_the_deck_data_however_short(self):
         def listed():
             js = decks.build(self.con)["js"].decode()
-            return {d["id"]: d["missing"] for d in json.loads(js[js.index("window.DECKS = ") + 15:-2])}
+            return {d["id"]: d["missing"] for d in json.loads(js[js.index("window.DECKS = ") + 15:js.index(";\nwindow.BINDERS = ")])}
         self.again({})
         self.construct(202)
         self.assertEqual(listed(), {202: 0})  # its own cards count

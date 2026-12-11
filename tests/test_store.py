@@ -875,10 +875,15 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(sum(n for _, _, n in pool.pages(self.con)["Hedge Fund"]),
                          pool.collection(self.con)["Hedge Fund"]["copies"])
 
-    def test_in_the_deck_data(self):
-        cards = decks.build(self.con, 99)["cards"]
-        self.assertEqual(cards["Hedge Fund"]["pages"], [["b", 1, 4], ["b", 3, 1]])
-        self.assertNotIn("pages", cards["Enigma"])  # in no binder
+    def test_in_the_deck_data_with_the_binders_names(self):
+        with self.con:
+            self.con.execute("INSERT INTO batches (slug, name) VALUES ('my-blue-folder', 'My blue folder')")
+        r = decks.build(self.con, 99)
+        self.assertEqual(r["cards"]["Hedge Fund"]["pages"], [["b", 1, 4], ["b", 3, 1]])
+        self.assertNotIn("pages", r["cards"]["Enigma"])  # in no binder
+        self.assertEqual(r["binders"], {"b": "B", "my-blue-folder": "My blue folder"})
+        js = r["js"].decode()
+        self.assertEqual(json.loads(js[js.index("window.BINDERS = ") + 17:-2]), r["binders"])
 
 
 class OwnedTest(unittest.TestCase):

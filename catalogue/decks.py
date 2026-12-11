@@ -7,6 +7,7 @@ index()                  every published decklist in nrdb/decklists, read once a
                          changes nrdb (signature()).
 build(con, max_missing)  what decks.html shows, from the cards you own now (pool.py):
                            js      the page's data, as UTF-8 bytes: window.CARDS = {…}; window.DECKS = […];
+                                   window.BINDERS = {…};
                                    CARDS  title-keyed info for every card the page can show, as printed in a
                                           set you have (manually added, or shown by the photos), else its latest
                                           printing: owned copies, binder locations (copies not in them are in a
@@ -16,7 +17,8 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                                           short of (default 3: the most-wanted view looks one card further than the
                                           deck filters), and every assembled deck however short, best score
                                           first
-                           cards   CARDS as a dict (fetch_images.py wants its codes)
+                                   BINDERS  each batch's name by its slug: the binders as the page names them
+                           cards   CARDS as a dict (fetch_images.py wants its codes); binders: BINDERS as a dict
                            sides   {side: [buildable, near-miss]}; scanned: decklists read
 summary(result)          those counts in one line
 deck_cards(ids)          the decks with these ids, as the index has them: name, and copies per title (pool.py counts
@@ -241,8 +243,10 @@ def build(con, max_missing=3):
         return e
 
     cards = {t: card_entry(t) for t in sorted(used)}
-    js = b"".join((b"window.CARDS = ", enc(cards), b";\nwindow.DECKS = [", b",".join(decks), b"];\n"))
-    return {"js": js, "cards": cards, "sides": dict(sides), "scanned": ix.scanned}
+    names = {r[0]: r[1] for r in con.execute("SELECT slug, name FROM batches ORDER BY slug")}
+    js = b"".join((b"window.CARDS = ", enc(cards), b";\nwindow.DECKS = [", b",".join(decks), b"];\nwindow.BINDERS = ",
+                   enc(names), b";\n"))
+    return {"js": js, "cards": cards, "binders": names, "sides": dict(sides), "scanned": ix.scanned}
 
 
 def summary(r):
