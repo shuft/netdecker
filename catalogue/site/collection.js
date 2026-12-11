@@ -437,7 +437,7 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
     ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI read the cards.")}
     ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
-    <span></span><span class="checkrow"><label class="check"><input type="checkbox" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
+    <span></span><span class="checkrow"><label class="check"><input type="checkbox" class="switch" role="switch" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
       class="tip" popovertarget="tip_${where}_narrow" aria-label="About recognising only the factions and sets picked">?</button></span>
     ${tipBox(where, "narrow", "Only tick if you're sure: cards from any other faction or set won't be recognised.")}`;
 }

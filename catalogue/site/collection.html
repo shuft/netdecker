@@ -117,7 +117,7 @@
       are how many copies of each card are in this batch.</p>
     <div class="toolbar">
       <input type="search" id="bq" placeholder="Filter cards, or find one to add">
-      <label><input type="checkbox" id="bfixed"> Manually changed only</label>
+      <label><input type="checkbox" class="switch" role="switch" id="bfixed"> Manually changed only</label>
     </div>
     <section id="bcards"></section>
     <section id="bother" hidden></section>
@@ -134,7 +134,7 @@
     <section class="fsets" id="switchnote" hidden></section>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Filter sets">
-      <label><input type="checkbox" id="ownedOnly"> Manually added only</label>
+      <label><input type="checkbox" class="switch" role="switch" id="ownedOnly"> Manually added only</label>
       <button type="button" class="tip" popovertarget="tip_msets" aria-label="About manually added sets">?</button>
     </div>
     <div popover id="tip_msets" class="tipbox">Sets that aren't in your binders. Their cards count on top of your photos.</div>
