@@ -30,7 +30,7 @@ header .right a.on { font-weight: 600; }
 .row select { padding-right: 30px; }
 .row textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
 .row .check { display: flex; gap: 8px; align-items: center; padding-top: 7px; cursor: pointer; }
-.row .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.row .check input:not(.switch) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .prompt { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
 .prompt textarea { width: 100%; min-height: 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink);
   font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }

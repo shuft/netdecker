@@ -53,7 +53,7 @@
       <div class="row">
         <span class="label">Card check<button type="button" class="tip"
           popovertarget="tip_crops" aria-label="About the card check">?</button></span>
-        <label class="check"><input type="checkbox" id="o_crops"> Also read each card on its own</label>
+        <label class="check"><input type="checkbox" class="switch" role="switch" id="o_crops"> Also read each card on its own</label>
         <span class="help">Adds about 5 seconds per card.</span>
         <div popover id="tip_crops" class="tipbox">After reading each photo as a whole, Netdecker also cuts out every card
           and reads each one by itself. That finds cards the whole-photo reading missed, and works out which set each
@@ -62,7 +62,7 @@
       <div class="row">
         <span class="label">Factions and sets<button type="button" class="tip"
           popovertarget="tip_narrow" aria-label="About factions and sets">?</button></span>
-        <label class="check"><input type="checkbox" id="o_narrow"> By default, only recognise the factions and sets picked on upload</label>
+        <label class="check"><input type="checkbox" class="switch" role="switch" id="o_narrow"> By default, only recognise the factions and sets picked on upload</label>
         <span class="help">Best left off.</span>
         <div popover id="tip_narrow" class="tipbox">When on, a card from any other faction or set in the photos isn't
           recognised. This is only the starting choice: the upload form can still change it for each batch.</div>
