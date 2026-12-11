@@ -8,7 +8,7 @@
 NetrunnerDB against your collection, and shows you the ones you can sleeve up tonight, and the cards that would
 unlock the most of the rest.
 
-Photograph your binder pages and an AI reads the cards for you. Netdecker runs on your own computer or home server,
+Photograph your binder pages and an AI recognises the cards for you. Netdecker runs on your own computer or home server,
 in one container, and keeps everything in one folder.
 
 ![The deck browser: decks you can build from your collection, with the cards each one is missing](docs/screenshots/decks.png)
@@ -17,16 +17,20 @@ in one container, and keeps everything in one folder.
 
 - **Decks you can build.** Every published decklist, filtered by how many cards you're missing (none, up to 1, up to
   2), side, faction, identity, date and popularity. Each deck shows the cards you lack and the cards that are
-  already in another deck you've built.
+  already in another constructed deck.
 - **Most wanted.** The cards that would complete the most decks, so you know what to trade for next.
-- **Your collection from photos.** Drop a zip of binder-page photos. A vision AI reads every pocket three times (and, if you
-  like, each card again on its own), and the Review screen shows what it read over each photo, so you can fix any
-  mistakes. Or tick off the sets you own and add single cards by hand.
-- **Built decks.** Mark the decks you've put together: their cards count as in use.
+- **Your collection from photos.** Drop a zip of binder-page photos. A vision AI processes each photo three times
+  (and, if you like, each card again from a close-up), and the Review screen shows what it recognised over each
+  photo, so you can fix any mistakes. Your binders are your collection: each pocket counts as many copies as it
+  holds.
+- **Sets.** The sets in your binders are discovered from the photos, with the cards each one is missing. Sets and
+  cards that aren't in a binder can be manually added.
+- **Constructed decks.** Construct a deck and its cards keep counting while they're out of your binders, never
+  twice. The Pull list says which binder and page to take each card from.
 - **Yours to keep.** Your data stays on your machine, with a backup copy after every change and one for each of the
   last 14 days with changes.
 
-![Review: what the AI read in each pocket, drawn over the photo](docs/screenshots/review.jpg)
+![Review: what the AI recognised in each pocket, drawn over the photo](docs/screenshots/review.jpg)
 
 <table><tr>
 <td><img src="docs/screenshots/most-wanted.png" alt="Most wanted: the cards that would complete the most decks"></td>
@@ -53,12 +57,12 @@ Open <http://localhost:8080/>. Then, on **Settings**:
 1. **NetrunnerDB, Refresh now** downloads the published decklists. The first time takes most of an hour: about
    5,000 requests, one day of decks at a time, gently. After that, a refresh fetches only the last couple of
    months again.
-2. **AI configuration**, to read card photos: see below. To add your collection by hand instead, skip this step.
+2. **AI configuration**, to process card photos: see below. To manually add your collection instead, skip this step.
 
 Images for Intel and 64-bit ARM machines (such as a Raspberry Pi 4 or 5) are published on GitHub
 (`ghcr.io/shuft/netdecker`) and [Docker Hub](https://hub.docker.com/r/shufter/netdecker) (`shufter/netdecker`). `:latest` is the newest release; `:edge` is the newest code.
 
-## Reading card photos
+## Processing card photos
 
 Netdecker sends each photo to an AI server that speaks the OpenAI API and has a **vision model**. It can be on your
 own hardware (Ollama, LM Studio, llama.cpp's server, vLLM) or a hosted service. On **Settings, AI configuration**,
@@ -66,8 +70,8 @@ set its address (for example `http://host.docker.internal:11434/v1` for Ollama o
 Compose, add `--add-host=host.docker.internal:host-gateway` to `docker run` for that), an API key if it needs one,
 and pick the model. **Test** tries it on a photo.
 
-Good photos make good readings: one binder page per photo, flat, in even light, with the card names readable. A
-batch of photos goes in as a zip, on **My collection**.
+Good photos give good results: one binder page per photo, flat, in even light, with the card names readable. A
+batch of photos goes in as a zip, on **My collection, Binders**.
 
 The API key is only ever sent to the address it was saved with.
 
@@ -80,7 +84,7 @@ The API key is only ever sent to the address it was saved with.
 
 Netdecker works at the root of a name or under a path, such as `/netdecker/`: its pages ask for everything by
 relative addresses. The proxy should strip the path, pass the `Host` header through, and allow big uploads and long
-requests (a test read can take minutes). Add the name people use to `ALLOWED_HOSTS`. With nginx:
+requests (a Test on Settings can take minutes). Add the name people use to `ALLOWED_HOSTS`. With nginx:
 
 ```nginx
 location = /netdecker { return 301 /netdecker/; }
@@ -105,7 +109,7 @@ the live file can be caught mid-write.
 To restore: stop Netdecker, copy the snapshot or a day's copy over `netdecker.db`, delete `netdecker.db-wal` and
 `netdecker.db-shm`, and start it.
 
-Your photos and the AI's readings are only in `photos/` and `collection/runs/`. NetrunnerDB's data and the card
+Your photos and what the AI recognised are only in `photos/` and `collection/runs/`. NetrunnerDB's data and the card
 pictures can be downloaded again.
 
 ## Security
@@ -138,7 +142,7 @@ Everything else is on the Settings page. More on running the container: [docker/
 ## Development
 
 Netdecker is Python's standard library and SQLite on the server, plain HTML, CSS and JavaScript in the browser,
-and no build step. Python 3.9 or later runs it; reading photos also needs `pip install -r requirements.txt`
+and no build step. Python 3.9 or later runs it; processing photos also needs `pip install -r requirements.txt`
 (Pillow, which needs Python 3.11 or later).
 
 ```
