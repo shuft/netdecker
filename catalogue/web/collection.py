@@ -1,14 +1,13 @@
 """Your collection as the Sets, Singles and Decks pages edit it: the manually added sets and pre-built decks, copies
-manually added or removed (per card and set), set checks, decks assembled and whether their cards are out of the
-binders; and the deck browser's data (decks.py), rebuilt after writes that change it. What a card's copies add up to
-is pool.py's.
+manually added or removed (per card and set), set checks, decks constructed (assembled); and the deck browser's data
+(decks.py), rebuilt after writes that change it. What a card's copies add up to is pool.py's.
 """
 import gzip, hashlib, os, subprocess, sys, threading, time
 from collections import defaultdict
 
 import db, decks, nrdb, paths, pool as owned
 from web import netrunnerdb
-from web.common import Conflict, NotFound, reading, writing
+from web.common import NotFound, reading, writing
 
 
 DECKS_LOCK = threading.Lock()     # one deck data build at a time
@@ -251,18 +250,15 @@ def owned_cards():
 
 
 def assembled():
-    """The decks assembled, in the order they were: {assembled: [ids], out_of_binders: [the ids of those whose cards
-    are out of the binders]}."""
+    """The decks constructed (assembled), in the order they were: {assembled: [ids]}."""
     with reading() as con:
-        rows = db.rows(con, "SELECT deck_id, out_of_binders FROM assembled ORDER BY assembled_at, deck_id")
-    return {"assembled": [r["deck_id"] for r in rows],
-            "out_of_binders": [r["deck_id"] for r in rows if r["out_of_binders"]]}
+        return {"assembled": [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]}
 
 
 def set_assembled(body):
-    """{"id": deck, "on": bool} marks or releases one deck; {"import": [ids]} adds a browser's old list. Releasing a
-    deck (taking it apart) clears its cards out of the binders with it. Returns whether that changed the copies owned:
-    a deck whose cards were out of the binders taken apart."""
+    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. A
+    constructed deck's cards are out of the binders: they count, less those the photos from before still show
+    (pool.deck_parts), until it's deconstructed. Returns whether the decks constructed changed (so may the copies)."""
     if not ("import" in body and isinstance(body["import"], list) or "id" in body and "on" in body):
         raise ValueError('send {"id": deck, "on": true or false}, or {"import": [deck ids]}')
     changed = False
@@ -273,39 +269,19 @@ def set_assembled(body):
             add = [i for i in ids if i not in have]
             con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", [(i, db.now()) for i in add])
             if add:
+                changed = True
                 db.log(con, "assembled-import", added=add)
         else:
             i, on = int(body["id"]), bool(body["on"])
             if on:
                 if con.execute("INSERT OR IGNORE INTO assembled (deck_id, assembled_at) VALUES (?, ?)",
                                (i, db.now())).rowcount:
+                    changed = True
                     db.log(con, "assemble", deck=i)
-            else:
-                row = con.execute("SELECT out_of_binders FROM assembled WHERE deck_id = ?", (i,)).fetchone()
-                if row:
-                    con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,))
-                    changed = bool(row[0])
-                    db.log(con, "release", deck=i, **({"out_of_binders": True} if changed else {}))
+            elif con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,)).rowcount:
+                changed = True
+                db.log(con, "release", deck=i)
     return changed
-
-
-def set_out_of_binders(body):
-    """{"deck_id": deck, "on": bool}: an assembled deck's cards are out of the binders since now (on: they count as
-    unseen copies, less those the photos from before still show, until it's taken apart: pool.deck_parts), or back in
-    them. A deck that isn't assembled is refused (Conflict). Returns whether anything changed."""
-    i, on = body.get("deck_id"), body.get("on")
-    if not (isinstance(i, int) and not isinstance(i, bool) and isinstance(on, bool)):
-        raise ValueError('send {"deck_id": deck, "on": true or false}')
-    with writing() as con:
-        row = con.execute("SELECT out_of_binders FROM assembled WHERE deck_id = ?", (i,)).fetchone()
-        if not row:
-            raise Conflict(f"deck {i} isn't assembled: mark it as assembled first")
-        if bool(row[0]) == on:
-            return False
-        con.execute("UPDATE assembled SET out_of_binders = ?, out_at = ? WHERE deck_id = ?",
-                    (int(on), db.now() if on else None, i))
-        db.log(con, "out-of-binders", deck=i, on=on)
-    return True
 
 
 def deck_data(force=False):

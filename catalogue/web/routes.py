@@ -104,25 +104,16 @@ def owned_cards(req):
 
 @route("GET", "/api/assembled")
 def assembled(req):
-    """{assembled: [deck ids], out_of_binders: [the ids of those whose cards are out of the binders]}."""
+    """{assembled: [deck ids]}: the decks constructed."""
     return collection.assembled()
 
 
 @route("POST", "/api/assembled")
 def set_assembled(req):
-    """{"id": deck, "on": bool}, or {"import": [ids]}. Taking apart a deck whose cards were out of the binders changes
-    the copies owned: the deck data is rebuilt then."""
+    """{"id": deck, "on": bool}, or {"import": [ids]}. A constructed deck's cards count (pool.deck_parts): the deck
+    data is rebuilt when the decks constructed change."""
     with LOCK:
         changed = collection.set_assembled(req.body)
-        return {"ok": True, **collection.assembled(), **rebuilt(changed)}
-
-
-@route("POST", "/api/assembled/out-of-binders")
-def set_out_of_binders(req):
-    """{"deck_id": deck, "on": bool}: an assembled deck's cards are out of the binders, or back in them. They count as
-    unseen copies while it's on. A deck that isn't assembled: 409."""
-    with LOCK:
-        changed = collection.set_out_of_binders(req.body)
         return {"ok": True, **collection.assembled(), **rebuilt(changed)}
 
 

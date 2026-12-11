@@ -33,12 +33,9 @@ const inScope = (d) => mode === "wanted" ? shortOf(d) > 0 : d.short <= state.mis
 const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
 // The server's database is the record; localStorage keeps a copy for when the page has no server.
 let assembled = JSON.parse(localStorage.getItem("assembled") || "[]").filter((id) => DECK_BY_ID.has(id));
-let outIds = new Set();   // assembled decks whose cards are out of the binders: they count on top of the photos (server)
 async function syncAssembled() {
   try {
-    const got = await api("api/assembled");
-    let ids = got.assembled;
-    outIds = new Set(got.out_of_binders || []);
+    let ids = (await api("api/assembled")).assembled;
     const local = JSON.parse(localStorage.getItem("assembled") || "[]");
     if (!localStorage.getItem("assembledOnServer") && local.length) {   // once per browser: bring its old list over
       ids = await postAssembled({ import: local });   // refused: tried again on the next visit
@@ -50,12 +47,11 @@ async function syncAssembled() {
   } catch { /* no server: keep the local copy */ }
 }
 const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's list after the change
-  outIds = new Set(j.out_of_binders || []);
-  if (j.rebuilt) reloadDecks().catch(() => {});   // a deck taken apart had its cards out of the binders: counts changed
+  if (j.rebuilt) reloadDecks().catch(() => {});   // a deck's cards count while it's assembled: the copies changed
   return j.assembled;
 });
-/* The deck data again, after the copies owned changed (a deck's cards out of the binders, or back): CARDS and DECKS
-   replaced, the assembled decks' cards set aside again, and the page drawn again. */
+/* The deck data again, after the copies owned changed (a deck assembled or taken apart): CARDS and DECKS replaced, the
+   assembled decks' cards set aside again, and the page drawn again. */
 function reloadDecks() {
   return new Promise((done, fail) => {
     const s = document.createElement("script");
@@ -403,13 +399,8 @@ function openDeck(id, tab = "cards") {
         ${d.side === "corp" ? `<span><b>${pts}</b> agenda points</span>` : ""}
         ${statusBadge(d)}
         <button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Assembled ✓ (click to take apart)" : "Mark as assembled"}</button>
-        ${isAssembled(d) ? `<span><label><input type="checkbox" id="outchk"${outIds.has(d.id) ? " checked" : ""}> Cards out of the binders</label><button
-          type="button" class="tip" popovertarget="tip_out" aria-label="About cards out of the binders">?</button></span>
-        <div popover id="tip_out" class="tipbox">Tick when this deck's cards are out of your binders. They keep counting until
-          you take the deck apart.</div>` : ""}
         <a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>
       </div>
-      <div class="missing" id="outerr" hidden></div>
       ${availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
       <div class="tabs" id="tabs">
         <button data-tab="cards" class="${tab === "cards" ? "on" : ""}">Cards</button>
@@ -421,20 +412,6 @@ function openDeck(id, tab = "cards") {
   $("drawer").hidden = $("shade").hidden = false;
   $("close").onclick = closeDeck;
   $("asmbtn").onclick = () => { setAssembled(id, !isAssembled(d)); openDeck(id, tab); };
-  if ($("outchk")) $("outchk").onchange = async (e) => {   // saved, then the counts worked out again
-    const on = e.target.checked;
-    let saved = false;
-    e.target.disabled = true;
-    try {
-      outIds = new Set((await api("api/assembled/out-of-binders", { deck_id: id, on })).out_of_binders);
-      saved = true;
-      await reloadDecks();   // draws the drawer again
-    } catch (err) {
-      if (!saved) e.target.checked = !on;
-      e.target.disabled = false;
-      $("outerr").textContent = err.message; $("outerr").hidden = false;
-    }
-  };
   $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) openDeck(id, b.dataset.tab); };
   $("drawer").querySelector(".body").onclick = (e) => {
     const l = e.target.closest(".line"); if (!l) return;

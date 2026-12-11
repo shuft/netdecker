@@ -19,7 +19,7 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                            sides   {side: [buildable, near-miss]}; scanned: decklists read
 summary(result)          those counts in one line
 deck_cards(ids)          the decks with these ids, as the index has them: name, and copies per title (pool.py counts
-                         an assembled deck's cards when they're out of the binders)
+                         a constructed deck's cards)
 
 Usage: decks.py [--max-missing N] [--js FILE]   build from the database ($NETDECKER_DB): print counts and timings,
                                                 and write the page's data to FILE if given
@@ -190,7 +190,7 @@ def build(con, max_missing=3):
 
     # cards short of each (title, copies) pair; a list is short the sum over its pairs
     have = {t: int(p["copies"]) for t, p in pool.items()}
-    # the assembled decks, however short: the Decks page lists them (and their cards out of the binders) from here
+    # the constructed (assembled) decks, however short: the Decks page lists them from here
     assembled = set()
     for (i,) in con.execute("SELECT deck_id FROM assembled"):
         try:
