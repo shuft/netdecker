@@ -432,9 +432,9 @@ function hintFields(h, side, where) {   // label and control pairs: a two-column
   const sets = (h.sets || []).map((c) => `<span class="schip">${esc(packName(c))}<button type="button" data-unset="${c}" aria-label="Remove ${esc(packName(c))}">×</button></span>`).join("");
   const text = (k, label, ph) => `<label for="${where}-${k}">${label}</label><input type="text" id="${where}-${k}" data-tok="${k}" maxlength="500" value="${esc(h[k] || "")}" placeholder="${ph}">`;
   return `${tipLabel(where, "factions", "Factions", "About factions")}<span class="fchips">${chips}</span>
-    ${tipBox(where, "factions", "Optional. Picking factions tells the AI what to expect, which helps the AI read the cards.")}
+    ${tipBox(where, "factions", "Optional. Picking factions tells the AI what to expect, which helps the AI recognise the cards.")}
     ${tipLabel(where, "sets", "Sets", "About sets", `${where}-set`)}<span class="setchips">${sets}<input type="text" id="${where}-set" list="setlist" placeholder="Add a set or a whole cycle…" autocomplete="off"></span>
-    ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI read the cards.")}
+    ${tipBox(where, "sets", "Optional. Picking sets tells the AI what to expect, which helps the AI recognise the cards.")}
     ${HF.uses.includes("note") ? text("note", "Note", "Anything else the AI should know") : ""}
     ${HF.own.map((k) => text(k, `{${k}}`, "Fills in {" + k + "} in the prompt")).join("")}
     <span></span><span class="checkrow"><label class="check"><input type="checkbox" class="switch" role="switch" data-narrow ${h.narrow ? "checked" : ""}> Only recognise cards from the factions and sets picked above</label><button type="button"
@@ -531,7 +531,7 @@ async function savePocketCards(name, cards) {   // once read, the counts change:
   return { ok: true, pocket_cards: j.pocket_cards, marked: j.corrections_to_review || [] };   // marked: titles to check
 }
 
-const NO_PHOTOS = "This batch's photos were deleted, so it can't be read again";
+const NO_PHOTOS = "This batch's photos were deleted, so it can't be processed again";
 // a batch's cards not counted yet (pockets still to check): the cards in a pill, with a (?)
 function uncheckedLine(b) {
   if (!b.unchecked_cards) return "";
@@ -593,7 +593,7 @@ function poll(name) {
       const pass = runs.findIndex((n) => n < s.photos);   // the photos are read three times over
       card.querySelector(".fill").style.width = Math.min(100, 100 * done / total) + "%";
       const last = (s.log.filter((l) => l.trim()).pop() || "").slice(0, 300);
-      card.querySelector(".log").textContent = pass >= 0 ? `Reading the photos, round ${pass + 1} of 3: ${runs[pass]} of ${s.photos} done`
+      card.querySelector(".log").textContent = pass >= 0 ? `Processing the photos, round ${pass + 1} of 3: ${runs[pass]} of ${s.photos} done`
         : "Processing each card, then counting";
       card.querySelector(".log").title = last;   // the last line of the processing log, for when something goes wrong
     } else if (s.running && !card) await loadBatches();
@@ -1178,7 +1178,7 @@ function renderPhotos() {
   $("rmeta").innerHTML = (cards !== counted.length ? `${nOf(counted.length, "pocket")} on ${nPhotos(photos.length)} (${nCopies(cards)})`
     : `${nCopies(cards)} on ${nPhotos(photos.length)}`) + " · "
     + (todo ? `<button class="linkbtn" id="rtodo" aria-haspopup="dialog">${todo} to check ▾</button>` : "nothing to check");
-  if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were read in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
+  if (!photos.length) { $("pframe").innerHTML = `<div class="gone">No photos were processed in this batch.</div>`; $("ppanel").innerHTML = ""; return; }
   const ph = photos[pIdx];
   $("pstrip").innerHTML = photos.map((x, i) => {
     const n = x.pockets.filter(toCheck).length;
@@ -1192,8 +1192,8 @@ function renderPhotos() {
   $("pframe").classList.toggle("gedit", editing); document.querySelector("#rphotos .pv").classList.toggle("gedit", editing);
   $("gbar").hidden = !editing; $("pdmain").hidden = editing;
   $("pdgrid").hidden = $("pdturn").hidden = !ph.image; $("gedit").disabled = !!GWATCH;
-  $("pdturn").querySelectorAll("button").forEach((b) => { b.disabled = !!GWATCH; b.title = GWATCH ? "Wait for the reading to finish" : ""; });
-  $("gedit").title = GWATCH ? "Wait for the reading to finish" : "Move the grid onto the cards in this photo";
+  $("pdturn").querySelectorAll("button").forEach((b) => { b.disabled = !!GWATCH; b.title = GWATCH ? "Wait for processing to finish" : ""; });
+  $("gedit").title = GWATCH ? "Wait for processing to finish" : "Move the grid onto the cards in this photo";
   putHTML($("pframe"), (ph.image ? `<img id="pimg" src="${photoUrl(ph, 1200, editing ? GED.turn : 0)}" alt="${esc(ph.photo)}">`
       : `<div class="gone">This photo was deleted.<br>Recognised cards remain.</div>`)
     + (editing ? `<svg class="gsvg" id="gsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>`
@@ -1203,7 +1203,7 @@ function renderPhotos() {
         data-style="left:${x1 * 100}%;top:${y1 * 100}%;width:${(x2 - x1) * 100}%;height:${(y2 - y1) * 100}%"
         title="${esc(posWords(k.pos))}${k.title ? ": " + esc(k.title) : ""}">${k.counted ? `<span class="ncopies${k.cards ? " own" : ""}">×${k.cards || per}</span>` : ""}${pocketLabel(k)}</button>`; }).join(""));
   $("punplaced").hidden = !loose.length;
-  $("punplaced").innerHTML = loose.length ? `<h4>Not placed on the photo</h4><p class="hint">The reads found ${loose.length === 1 ? "this card" : "these cards"} on this photo, but not which pocket ${loose.length === 1 ? "it's" : "they're"} in. Click one to see what was read.</p>` + loose.map((k) =>
+  $("punplaced").innerHTML = loose.length ? `<h4>Not placed on the photo</h4><p class="hint">${loose.length === 1 ? "This card was" : "These cards were"} recognised on this photo, but not which pocket ${loose.length === 1 ? "it's" : "they're"} in. Click one to see what was recognised.</p>` + loose.map((k) =>
     `<button class="btn${pSel === k.pos ? " primary" : ""}" data-pos="${esc(k.pos)}">${esc(k.title || guess(k) || "Not recognised")}</button>`).join("") : "";
   $("pwhere").textContent = ph.photo; $("pcount").textContent = `Photo ${pIdx + 1} of ${photos.length}`;
   $("pprev").disabled = editing || pIdx === 0; $("pnext").disabled = editing || pIdx === photos.length - 1;
@@ -1323,7 +1323,7 @@ function renderPanel() {
         `<button type="button" data-pcards="${n || ""}"${(k.cards || null) === n ? ' class="on"' : ""}>${n || `Batch (${PH.pocket_cards || 1})`}</button>`).join("")}</span>
       ${tipBox("pp", "cards", "How many copies this pocket holds. Batch uses the number set for the whole batch.")}` : ""}
     </div>
-    <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what the reads found">Undo my change</button>` : ""}
+    <div class="pact"><button class="btn" data-pp="empty">No card here</button>${k.state === "fixed" ? `<button class="btn" data-pp="revert" title="Go back to what was recognised">Undo my change</button>` : ""}
       <span class="grow"></span><button class="btn" data-pp="discard" id="pp-discard" hidden>Discard &amp; close</button><button class="btn primary" data-pp="save" id="pp-save"${needsCheck(k) ? "" : " disabled"}>${k.state === "review" ? "Confirm" : "Save"}</button></div>
     <div class="msgline" id="pp-msg"></div>
     </div></div>
@@ -1367,7 +1367,7 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
   $("ppanel").classList.add("todo");
   const items = PH.photos.flatMap((x, i) => x.pockets.filter(toCheck).map((k) => ({ i, photo: x.photo, k })));
   const rechecks = Object.entries(PH.corrections || {}).filter(([, c]) => c.review);
-  $("ppanel").innerHTML = `<button class="x" data-pp="close" aria-label="Close">×</button><h3>To check</h3><div class="sub">Click one to go to it. Any card on the photo can be clicked to see what was read there, or to change it.</div>`
+  $("ppanel").innerHTML = `<button class="x" data-pp="close" aria-label="Close">×</button><h3>To check</h3><div class="sub">Click one to go to it. Click any card on the photo to see what was recognised, or to change it.</div>`
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         ${pickSet(k) ? `<b>${esc(k.title)}: pick its set</b><span>${esc(photo)} · ${esc(posWords(k.pos))}</span>`
           : `<b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
@@ -1402,7 +1402,7 @@ async function savePocket(body) {
 }
 async function recheck(title, keep) {   // an earlier change on the Cards tab: keep it as it is, or undo it
   const j = await api(`api/batches/${encodeURIComponent(PH.name)}/corrections`,
-    keep ? { keep: [title] } : { changes: { [title]: 0 }, note: "undone after the batch was read again" }).catch((err) => ({ error: err.message }));
+    keep ? { keep: [title] } : { changes: { [title]: 0 }, note: "undone after the batch was processed again" }).catch((err) => ({ error: err.message }));
   if (j.error) { alertPanel(j.error); return; }
   if (!keep && j.state) { const k = { ...draft }, s = keepSingles(); load(j.state); Object.assign(draft, k); putSingles(s); render(); renderSingles(); dirty(); }
   if (BATCH && BATCH.name === PH.name && !bchanges().length) BATCH = null;
@@ -1546,7 +1546,7 @@ $("pdrawer").addEventListener("click", (e) => {   // Turn left / Turn right, in 
 });
 function renderGbar() {
   const two = GED.pages.length === 2, turned = !!GED.turn;
-  $("gread").textContent = turned ? "Save and read this photo again" : "Save and read these cards again";
+  $("gread").textContent = turned ? "Save and process this photo again" : "Save and process these cards again";
   $("greadhint").textContent = turned ? "Processes the photo again, then each card: about 2 minutes."
     + (GED.touched || GED.hand ? "" : " Leave the grid as it is and processing finds the pockets again.") : "Processes each card in the grid: about 10 seconds a card.";
   $("gsave").hidden = turned; $("gacts").classList.toggle("one", turned);   // a turned photo has to be read again
@@ -1621,7 +1621,7 @@ $("gauto").onclick = () => saveGrid(false, true);
 function pMsg(kind, text) { $("pmsg").hidden = !text; $("pmsg").className = `msgline${kind ? " " + kind : ""}`; $("pmsg").textContent = text || ""; }
 function showReading(secs) {
   const { photo, whole } = GWATCH, t = secs ? ` ${secs} s` : "";
-  pMsg("", whole ? `Reading ${photo} again from the start…${t}. This takes about 2 minutes.` : `Reading the cards on ${photo} on their own…${t}`);
+  pMsg("", whole ? `Processing ${photo} again from the start…${t}. This takes about 2 minutes.` : `Processing the cards on ${photo}…${t}`);
 }
 async function watchReading(name) {   // a photo read again: wait, then show what changed
   const { photo, whole } = GWATCH, t0 = Date.now(), here = () => PH && PH.name === name;
@@ -1633,12 +1633,12 @@ async function watchReading(name) {   // a photo read again: wait, then show wha
   }
   GWATCH = null;
   const last = (s.log || []).filter((l) => l.trim()).pop() || "";
-  if (s.exit) { if (here()) pMsg("err", `${whole ? `Reading ${photo} again` : `Reading the cards on ${photo}`} stopped: ${last}`); }
+  if (s.exit) { if (here()) pMsg("err", `${whole ? `Processing ${photo} again` : `Processing the cards on ${photo}`} stopped: ${last}`); }
   else {
     const st = await api("api/state"), k = { ...draft }, sd = keepSingles();
     load(st); Object.assign(draft, k); putSingles(sd); render(); renderSingles(); dirty();
     if (BATCH && BATCH.name === name && !bchanges().length) BATCH = null;
-    if (here()) pMsg("ok", `${whole ? `${photo} was read again` : `The cards on ${photo} were read again`}. The batch's counts and your decks are updated.`);
+    if (here()) pMsg("ok", `${whole ? `${photo} was processed again` : `The cards on ${photo} were processed again`}. The batch's counts and your decks are updated.`);
   }
   loadBatches();
   if (PH && PH.name === name) await reloadPhotos();
@@ -1664,7 +1664,7 @@ async function openBatch(name) {
 function batchRow(t) {
   const c = BATCH.by[t] || { read: 0, notes: [], check: "", ...(CARD_BY[t] || {}) };
   const n = bdraft[t] || 0, now = c.read + n;
-  const info = [c.side, c.type, c.read ? `read from the photos: ${c.read}` : "not found in the photos", ...(c.notes || []), c.check && "check: " + c.check];
+  const info = [c.side, c.type, c.read ? `recognised on the photos: ${c.read}` : "not found in the photos", ...(c.notes || []), c.check && "check: " + c.check];
   return `<div class="pack${n ? " owned" : ""}${n !== (bsaved[t] || 0) ? " changed" : ""}" data-t="${esc(t)}">
     <span><span class="dotf" data-f="${esc(c.faction)}"></span><span class="name">${esc(t)}</span>
       <span class="ev">${esc(info.filter(Boolean).join(" · "))}</span></span>
@@ -1680,7 +1680,7 @@ function renderBatch() {
   const pockets = mine.reduce((a, t) => a + ((BATCH.by[t] || { read: 0 }).read + (bdraft[t] || 0)), 0);
   const fixed = mine.filter((t) => bdraft[t]).length;
   $("bcards").innerHTML = `<h2>Cards in this batch <span class="n">${nCards(mine.length)} · ${nCopies(pockets)}${fixed ? ` · ${fixed} manually changed` : ""}</span></h2>` +
-    (shown.length ? shown.map(batchRow).join("") : `<div class="pack"><span class="ev">${q || only ? "Nothing in this batch matches." : "No cards read."}</span></div>`);
+    (shown.length ? shown.map(batchRow).join("") : `<div class="pack"><span class="ev">${q || only ? "Nothing in this batch matches." : "No cards recognised."}</span></div>`);
   const other = q && CARDLIST && CARDLIST.length
     ? CARDLIST.filter((c) => !mine.includes(c.title) && c.title.toLowerCase().includes(q))
       .sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || a.title.localeCompare(b.title)) : [];
