@@ -1185,7 +1185,7 @@ function renderPhotos() {
   $("pdturn").querySelectorAll("button").forEach((b) => { b.disabled = !!GWATCH; b.title = GWATCH ? "Wait for the reading to finish" : ""; });
   $("gedit").title = GWATCH ? "Wait for the reading to finish" : "Move the grid onto the cards in this photo";
   putHTML($("pframe"), (ph.image ? `<img id="pimg" src="${photoUrl(ph, 1200, editing ? GED.turn : 0)}" alt="${esc(ph.photo)}">`
-      : `<div class="gone">This photo was deleted.<br>What was read on it is still here.</div>`)
+      : `<div class="gone">This photo was deleted.<br>Recognised cards remain.</div>`)
     + (editing ? `<svg class="gsvg" id="gsvg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>`
       + GED.pages.flatMap((pg, p) => pg.corners.map((_, c) => `<span class="gh" data-page="${p}" data-corner="${c}"></span>`)).join("") : "")
     + (editing ? [] : boxed).map((k) => { const [x1, y1, x2, y2] = k.box;
