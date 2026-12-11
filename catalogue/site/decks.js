@@ -176,8 +176,9 @@ function missingCards(d) {
   return deckCards(d).filter(([t, q]) => q > availFor(d, t))
     .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in a constructed deck)" : ""}`).join(", ");
 }
-function statusBadge(d, drawer = false) {   // the drawer leaves out "constructed": its Deconstruct button says so
-  if (isAssembled(d)) return (drawer ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
+// own: without "constructed", where the page says so already (the drawer's Deconstruct button, the Constructed tab)
+function statusBadge(d, own = false) {
+  if (isAssembled(d)) return (own ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -186,7 +187,7 @@ function deckRow(d, extra = "") {
     <div class="deck" data-id="${d.id}" data-f="${esc(factionOf(d))}">
       <div>
         <div class="name">${esc(d.name)}${d.tourney ? '<span class="badge">tournament</span>' : ""}
-          ${statusBadge(d)}${extra}</div>
+          ${statusBadge(d, mode === "assembled")}${extra}</div>
         <div class="meta">${esc(d.identity)} · ${d.date} · ${esc(d.user)}${d.dupes ? ` · published ${d.dupes} more time${d.dupes > 1 ? "s" : ""} by others` : ""}</div>
       </div>
       <div class="score"><b>${d.score}</b><div class="meta">♥ ${d.favs} · ▲ ${d.votes}</div></div>
