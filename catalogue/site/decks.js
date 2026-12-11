@@ -176,8 +176,8 @@ function missingCards(d) {
   return deckCards(d).filter(([t, q]) => q > availFor(d, t))
     .map(([t, q]) => `${esc(t)} ×${q - Math.max(0, availFor(d, t))}${CARDS[t] && CARDS[t].owned >= q ? " (in a constructed deck)" : ""}`).join(", ");
 }
-function statusBadge(d) {
-  if (isAssembled(d)) return '<span class="badge asmd">constructed</span>' + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
+function statusBadge(d, drawer = false) {   // the drawer leaves out "constructed": its Deconstruct button says so
+  if (isAssembled(d)) return (drawer ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -401,7 +401,7 @@ function openDeck(id, tab = "cards") {
         <span><b>${total}</b> cards (min ${idc.minimum_deck_size ?? "?"})</span>
         <span><b>${influenceUsed(d)}</b> / ${idc.influence_limit ?? "?"} influence</span>
         ${d.side === "corp" ? `<span><b>${pts}</b> agenda points</span>` : ""}
-        ${statusBadge(d)}
+        ${statusBadge(d, true)}
         <span><button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Deconstruct" : "Construct"}</button>${isAssembled(d) ? `<button
           type="button" class="tip" popovertarget="tip_built" aria-label="About constructed decks">?</button></span>
         <div popover id="tip_built" class="tipbox">A constructed deck's cards keep counting while they're out of your binders.</div>` : "</span>"}
