@@ -360,14 +360,24 @@ function where(t, q, d) {
   return { key: "zx-elsewhere", label: "not in your binders" };   // owned: in a manually added set, or manually added
 }
 
-function line(t, q, d, showWhere) {
+// The binder pages a card is on, binder b's first: "page 3", "pages 3, 7", then another binder's: "Binder 2 page 1".
+// "" when the binders' photos show it on no page (copies added on the Cards tab).
+const pagesIn = (t, b) => ((CARDS[t] || {}).pages || []).filter(([x]) => x === b).map(([, p]) => p);
+function pagesText(t, b) {
+  const others = [...new Set(((CARDS[t] || {}).pages || []).map(([x]) => x).filter((x) => x !== b))];
+  return [b, ...others].map((x) => [x, pagesIn(t, x)]).filter(([, ps]) => ps.length)
+    .map(([x, ps]) => `${x === b ? "" : BINDER(x) + " "}page${ps.length > 1 ? "s" : ""} ${ps.join(", ")}`).join(" · ");
+}
+
+function line(t, q, d, show) {   // show: "where" (its binders), "owned" (copies owned), or a binder (its pages there)
   const c = CARDS[t] || { faction: "", inf: 0, owned: 0 };
   const off = c.faction !== factionOf(d) && !String(c.faction).startsWith("neutral") ? c.inf * q : 0;
   const w = where(t, q, d);
+  const right = w.short || show === "where" ? w.label : show === "owned" ? `own ${c.owned}` : pagesText(t, show) || `own ${c.owned}`;
   return `<div class="line${w.short ? " short" : ""}" data-t="${esc(t)}">
     <span class="q">${q}×</span>
     <span>${esc(t)}${off ? `<span class="pips">${"●".repeat(Math.min(off, 15))}</span>` : ""}</span>
-    <span class="where">${w.short || showWhere !== "owned" ? esc(w.label) : `own ${c.owned}`}</span></div>`;
+    <span class="where">${esc(right)}</span></div>`;
 }
 
 function cardsTab(d) {
@@ -382,8 +392,11 @@ function pullTab(d) {
   const groups = {};
   for (const [t, q] of d.cards) (groups[where(t, q, d).key] ||= []).push([t, q]);
   const label = (k) => k === "zx-elsewhere" ? "Not in your binders" : k === "zz-short" ? "Missing, or in a constructed deck" : BINDER(k);
+  const binder = (k) => k !== "zx-elsewhere" && k !== "zz-short";
+  const first = (t, k) => Math.min(...pagesIn(t, k));   // Infinity on no page: last
   return Object.keys(groups).sort().map((k) => `<div class="group"><h3>${label(k)} (${groups[k].reduce((n, [, q]) => n + q, 0)})</h3>
-    ${groups[k].sort((a, b) => a[0].localeCompare(b[0])).map(([t, q]) => line(t, q, d, "owned")).join("")}</div>`).join("");
+    ${groups[k].sort((a, b) => (binder(k) && first(a[0], k) - first(b[0], k)) || a[0].localeCompare(b[0]))
+      .map(([t, q]) => line(t, q, d, binder(k) ? k : "owned")).join("")}</div>`).join("");
 }
 
 let shown = null;   // the deck in the drawer: {id, tab}
