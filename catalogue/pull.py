@@ -178,9 +178,11 @@ def pull_list(con, deck_id):
       missing    [{title, copies, unowned, in_use}], by title: copies the deck can't have. unowned: those you don't own;
                  in_use: the constructed decks the rest are in
     The copies the deck can have, as the Decks page counts them: owned (pool.card_pool), less the other constructed
-    decks' (reserved()). saved: a constructed deck's route is the one kept when it was constructed (a pocket whose photo
-    has gone from its batch, or that shows another card now, is left out); another deck's is worked out now, around
-    the pockets constructed decks took. Any id of identical lists merged finds the deck. Run save_routes first.
+    decks' (reserved()). A deck not constructed: its route is worked out now, around the pockets constructed decks
+    took. A constructed deck (saved): the route kept when it was constructed (a pocket whose photo has gone from its
+    batch, or that shows another card now, left out), and the copies it took from outside the binders; then any it
+    still lacks, from the pockets no constructed deck took (in any binder, one photographed since included), then
+    from free copies outside the binders. Any id of identical lists merged finds the deck. Run save_routes first.
     LookupError for a deck the decklists don't have."""
     found = decks.deck_cards([deck_id]).get(deck_id)
     if found is None:
@@ -196,26 +198,38 @@ def pull_list(con, deck_id):
             missing.append({"title": t, "copies": q - can[t], "unowned": unowned,
                             "in_use": [name for _, name, got, _ in others if got.get(t)] if q - can[t] > unowned else []})
     pages = page_numbers(con)
-    if mine is not None:
-        now = {(r[0], r[1], r[2]): r[3] for r in con.execute("SELECT batch, photo, pos, title FROM pockets")}
-        route = [tuple(r) for r in con.execute("SELECT batch, photo, pos, title, copies FROM assembled_route "
-                                               "WHERE deck_id = ? ORDER BY rowid", (mine,)) if now.get(tuple(r)[:3]) == r[3]]
+    left, outside, binders = dict(can), {}, {}
+
+    def take(route):  # onto the Pull list by binder and page, never more than the deck can have
+        for b, ph, pos, t, n in route:
+            n = min(n, left.get(t, 0))
+            if (b, ph) not in pages or not n:
+                continue
+            left[t] -= n
+            cards = binders.setdefault(b, {}).setdefault(pages[b, ph], {})
+            cards.setdefault(t, [pos_order(pos), 0])[1] += n
+
+    if mine is None:
+        take(plan(can, pockets(con, deck_id), pages))
     else:
-        route = plan(can, pockets(con, deck_id), pages)
-    left = dict(can)
+        saved = [tuple(r) for r in con.execute("SELECT batch, photo, pos, title, copies FROM assembled_route "
+                                               "WHERE deck_id = ? ORDER BY rowid", (mine,))]
+        now = {(r[0], r[1], r[2]): r[3] for r in con.execute("SELECT batch, photo, pos, title FROM pockets")}
+        take([r for r in saved if now.get(r[:3]) == r[3]])
+        took = {r[0]: r[1] for r in con.execute("SELECT title, copies FROM assembled_cards WHERE deck_id = ?", (mine,))}
+        for t in need:  # the copies it took from outside the binders
+            n = min(left[t], max(0, took.get(t, 0) - sum(r[4] for r in saved if r[3] == t)))
+            if n:
+                outside[t], left[t] = n, left[t] - n
+        take(plan(left, pockets(con), pages))  # what it still lacks: free pockets in any binder
+    for t, n in left.items():  # then free copies outside the binders
+        if n:
+            outside[t] = outside.get(t, 0) + n
     names = {r[0]: r[1] for r in con.execute("SELECT slug, name FROM batches")}
-    binders = {}
-    for b, ph, pos, t, n in route:
-        n = min(n, left.get(t, 0))
-        if (b, ph) not in pages or not n:
-            continue
-        left[t] -= n
-        cards = binders.setdefault(b, {}).setdefault(pages[b, ph], {})
-        cards.setdefault(t, [pos_order(pos), 0])[1] += n
     return {"deck": deck_id, "saved": mine is not None, "binders": [
         {"batch": b, "name": names.get(b, b), "pages": [
             {"page": p, "cards": [[t, n] for t, (_, n) in sorted(cards.items(), key=lambda kv: kv[1][0])]}
             for p, cards in sorted(ps.items())]}
         for b, ps in binders.items()],
-        "elsewhere": [[t, n] for t, n in sorted(left.items()) if n],
+        "elsewhere": [[t, n] for t, n in sorted(outside.items())],
         "missing": missing}

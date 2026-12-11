@@ -221,7 +221,8 @@ class RouteTest(unittest.TestCase):
             self.con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (202, '2026-02-01T10:00:00'), "
                              "(201, '2026-01-01T10:00:00')")
         self.assertTrue(pull.unrouted(self.con))
-        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 2]]}})  # only what was read by then
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 2]]},  # its route: what was read by then
+                                            "Red": {1: [["Ice Wall", 1]]}})  # what it lacked, in a free pocket now
         self.assertEqual(self.places(202), {"Red": {1: [["Hedge Fund", 2]]}, "Blue": {1: [["Enigma", 1]]}})
         self.assertEqual([tuple(r) for r in self.con.execute("SELECT deck_id, routed FROM assembled ORDER BY deck_id")],
                          [(201, 1), (202, 1)])
@@ -243,6 +244,26 @@ class RouteTest(unittest.TestCase):
         j = self.pull(201)
         self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1], ["Ice Wall", 1]]}})
         self.assertEqual((j["elsewhere"], j["missing"]), ([["Hedge Fund", 1]], []))
+
+    def test_a_constructed_deck_gets_what_it_lacks_from_free_pockets(self):
+        """Blue holds a Hedge Fund, and another added on its Cards tab (in no pocket); no Ice Wall when the deck was
+        constructed. Red, photographed since, holds an Ice Wall and a Hedge Fund the deck doesn't need."""
+        self.binder("blue", [["Hedge Fund"]])
+        with self.con:
+            self.con.execute("INSERT INTO corrections (batch, title, change) VALUES ('blue', 'Hedge Fund', 1)")
+        self.construct(201)
+        self.binder("red", [["Ice Wall", "Hedge Fund"]], at=AFTER)
+        j = self.pull(201)
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1]]}, "Red": {1: [["Ice Wall", 1]]}})
+        self.assertEqual((j["elsewhere"], j["missing"]), ([["Hedge Fund", 1]], []))  # only the copy in no pocket
+        with self.con:  # constructed since: the other deck, with red's Ice Wall pocket on its route
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (202, ?, 1)", (AFTER,))
+            self.con.execute("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) "
+                             "VALUES (202, 'red', 'P1', 'r1c1', 'Ice Wall', 1)")
+        j = self.pull(201)
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1]]}})
+        self.assertEqual(j["elsewhere"], [["Ice Wall", 1]])  # free to count, but in no free pocket
+        self.assertEqual(j["missing"], [{"title": "Hedge Fund", "copies": 1, "unowned": 0, "in_use": ["Other deck"]}])
 
     def test_a_list_merged_into_a_newer_one_stays_constructed(self):
         """Deck 203: the same cards as 201, scored higher: it takes over 201's list after 201 was constructed."""
