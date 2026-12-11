@@ -250,25 +250,40 @@ def owned_cards():
 
 
 def assembled():
-    """The decks constructed (assembled), in the order they were: {assembled: [ids]}."""
+    """The decks constructed (assembled), in the order they were: {assembled: [ids]}, each under the id the deck browser
+    shows it by (identical lists are merged under the best scored one, which a newer list can take over)."""
     with reading() as con:
-        return {"assembled": [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]}
+        ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
+    return {"assembled": [decks.kept_id(i) or i for i in ids]}
+
+
+def save_routes():
+    """Save the copies and route of constructed decks that have none (pull.save_routes): decks constructed before they
+    were saved, on first use. Logged, so the deck data is built again."""
+    with reading() as con:
+        todo = pull.unrouted(con)
+    if todo:
+        with writing() as con:
+            done = pull.save_routes(con)
+            if done:
+                db.log(con, "assembled-cards", decks=done)
 
 
 def set_assembled(body):
-    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. A
-    constructed deck's cards are out of the binders: they count, less those the photos from before still show
-    (pool.deck_parts), until it's deconstructed. Constructing saves the deck's route (pull.save_routes: where its
-    cards were taken from); deconstructing deletes it, so those pockets hold the cards again. Returns whether the decks
-    constructed changed (so may the copies)."""
+    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. Any id
+    of identical lists merged is the same deck. A constructed deck's cards are out of the binders: they count, less
+    those the photos from before, the sets and the singles still count (pool.deck_parts), until it's deconstructed.
+    Constructing saves the copies the deck took and its route (pull.save_routes); deconstructing deletes them, so those
+    pockets hold the cards again. Returns whether the decks constructed changed (so may the copies)."""
     if not ("import" in body and isinstance(body["import"], list) or "id" in body and "on" in body):
         raise ValueError('send {"id": deck, "on": true or false}, or {"import": [deck ids]}')
+    save_routes()
     changed = False
     with writing() as con:
         if "import" in body:
-            ids = [int(i) for i in body["import"]]
-            have = {r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled")}
-            add = [i for i in ids if i not in have]
+            add = [i for i in sorted({int(i) for i in body["import"]}) if pull.stored_id(con, i) is None]
+            add = [i for n, i in enumerate(add) if all(decks.kept_id(i) is None or decks.kept_id(i) != decks.kept_id(j)
+                                                       for j in add[:n])]  # one id per list
             con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", [(i, db.now()) for i in add])
             if add:
                 pull.save_routes(con)
@@ -276,27 +291,25 @@ def set_assembled(body):
                 db.log(con, "assembled-import", added=add)
         else:
             i, on = int(body["id"]), bool(body["on"])
+            mine = pull.stored_id(con, i)
             if on:
-                if con.execute("INSERT OR IGNORE INTO assembled (deck_id, assembled_at) VALUES (?, ?)",
-                               (i, db.now())).rowcount:
+                if mine is None:
+                    con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", (i, db.now()))
                     pull.save_routes(con)
                     changed = True
                     db.log(con, "assemble", deck=i)
-            elif con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,)).rowcount:
-                con.execute("DELETE FROM assembled_route WHERE deck_id = ?", (i,))
+            elif mine is not None:
+                for table in ("assembled_route", "assembled_cards", "assembled"):
+                    con.execute(f"DELETE FROM {table} WHERE deck_id = ?", (mine,))
                 changed = True
                 db.log(con, "release", deck=i)
     return changed
 
 
 def pull_list(deck_id):
-    """The deck's Pull list (pull.pull_list), after saving the routes of decks constructed before routes were saved.
-    NotFound for a deck the decklists don't have."""
-    with reading() as con:
-        later = pull.unrouted(con)
-    if later:
-        with writing() as con:
-            pull.save_routes(con)
+    """The deck's Pull list (pull.pull_list), after saving the copies and routes of decks constructed before they were
+    saved. NotFound for a deck the decklists don't have."""
+    save_routes()
     with reading() as con:
         try:
             return pull.pull_list(con, deck_id)
@@ -308,6 +321,7 @@ def deck_data(force=False):
     """The deck browser's data (decks.py) for the database and nrdb as they are now. The last build is kept while
     nothing has changed: every write adds a row to changes, and decks.signature() follows refresh.sh."""
     global DECK_DATA
+    save_routes()  # decks constructed before their copies were saved count from them
     with DECKS_LOCK, reading() as con:
         con.execute("BEGIN")  # one snapshot: the build sees the database as of the change in its key
         key = (con.execute("SELECT COALESCE(MAX(id), 0) FROM changes").fetchone()[0], decks.signature())

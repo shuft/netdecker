@@ -1,6 +1,7 @@
-"""Constructed decks (the assembled table): their cards are out of the binders, so they count as unseen copies, less
-those the photos from before still show, so nothing counts twice, until the deck is deconstructed; where the copies came
-from; the reservation on the Decks page staying neutral; constructed decks always in the deck data; and the API."""
+"""Constructed decks (the assembled table): the copies each took, what you had free when it was constructed, are out of
+the binders, so they count as unseen copies, less those the photos from before, the sets and the singles still count,
+so nothing counts twice, until the deck is deconstructed; where the copies came from; the reservation on the Decks page
+staying neutral; constructed decks always in the deck data; and the API."""
 import json, tempfile, unittest
 from pathlib import Path
 from unittest import mock
@@ -73,6 +74,9 @@ class ConstructedTest(unittest.TestCase):
     def owned(self):
         return {t: r["copies"] for t, r in pool.card_pool(self.con).items()}
 
+    def took(self, deck):
+        return {r[0]: r[1] for r in self.con.execute("SELECT title, copies FROM assembled_cards WHERE deck_id = ?", (deck,))}
+
     def deck_parts(self):
         return {t: [x for x in r["parts"] if x[0] == "deck"] for t, r in pool.card_pool(self.con).items()
                 if any(x[0] == "deck" for x in r["parts"])}
@@ -116,39 +120,47 @@ class ConstructedTest(unittest.TestCase):
         self.assertEqual(self.owned(), {"Hedge Fund": 6, "Jinteki: Personal Evolution": 1, "Ice Wall": 3})
         self.assertEqual(pool.card_pool(self.con)["Hedge Fund"]["parts"], [("binder", "", 3), ("deck", 201, 3)])
 
-    def test_only_what_the_old_photos_dont_show(self):
-        with self.con:  # one Ice Wall fewer in the photos than the deck holds: one was never photographed
+    def test_a_card_missing_when_constructed_stays_missing(self):
+        with self.con:  # one Ice Wall fewer in the photos than the deck holds: never owned
             self.con.execute("INSERT INTO corrections (batch, title, change) VALUES ('old', 'Ice Wall', -1)")
         self.construct()
-        self.assertEqual(self.deck_parts(), {"Ice Wall": [("deck", 201, 1)]})
-        self.assertEqual(self.owned()["Ice Wall"], 3)
+        self.assertEqual(self.took(201)["Ice Wall"], 2)
+        self.assertEqual((self.deck_parts(), self.owned()["Ice Wall"]), ({}, 2))
+        self.again({})  # photographed again without the deck's cards: the two it took
+        self.assertEqual(self.owned()["Ice Wall"], 2)
 
-    def test_two_decks_dont_both_take_the_same_old_copies(self):
-        """Four Hedge Fund in the old photos, five in the two decks: one was never photographed."""
+    def test_two_decks_dont_both_count_the_same_copies(self):
+        """Three Hedge Fund in the binders, both decks use them: still three, before and after photographing again."""
+        self.construct(201)
+        self.construct(202)  # what's left for it: its Enigma; not the identity nor Hedge Fund, which the first took
+        self.assertEqual(self.took(202), {"Enigma": 3})
+        self.assertEqual(self.owned(), {"Jinteki: Personal Evolution": 1, "Hedge Fund": 3, "Ice Wall": 3, "Enigma": 3})
+        self.again({})  # both decks' cards out of the binders, and nothing else in them
+        self.assertEqual(self.deck_parts(), {"Jinteki: Personal Evolution": [("deck", 201, 1)],
+                                             "Hedge Fund": [("deck", 201, 3)], "Ice Wall": [("deck", 201, 3)],
+                                             "Enigma": [("deck", 202, 3)]})
+        self.assertEqual(self.owned(), {"Jinteki: Personal Evolution": 1, "Hedge Fund": 3, "Ice Wall": 3, "Enigma": 3})
+        built = decks.build(self.con, 99)  # the second deck is still short of what the first holds
+        self.assertEqual(short(self.owned(), [BUILT, OTHER], OTHER), 3)
+        self.assertEqual({t: built["cards"][t]["owned"] for t in ("Hedge Fund", "Enigma")}, {"Hedge Fund": 3, "Enigma": 3})
+
+    def test_cards_from_a_set_or_manually_added_count_once(self):
         with self.con:
             self.con.execute("DELETE FROM batches")
-        self.photos("old", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 4, "Ice Wall": 3, "Enigma": 3})
-        self.construct(202)
-        self.construct(201)
-        with self.con:  # the built deck was constructed first
-            self.con.execute("UPDATE assembled SET assembled_at = CASE deck_id WHEN 201 THEN '2026-01-01T10:00:00' "
-                             "ELSE '2026-01-02T10:00:00' END")
-        self.assertEqual(self.deck_parts(), {"Jinteki: Personal Evolution": [("deck", 202, 1)],
-                                             "Hedge Fund": [("deck", 202, 1)]})
-        self.assertEqual(self.owned(), {"Jinteki: Personal Evolution": 2, "Hedge Fund": 5, "Ice Wall": 3, "Enigma": 3})
-        self.again({})  # both decks' cards out of the binders, and nothing else in them
-        self.assertEqual(self.deck_parts(), {"Jinteki: Personal Evolution": [("deck", 201, 1), ("deck", 202, 1)],
-                                             "Hedge Fund": [("deck", 201, 3), ("deck", 202, 2)],
-                                             "Ice Wall": [("deck", 201, 3)], "Enigma": [("deck", 202, 3)]})
+            collection.write_products(self.con, {"packs": {"core": 1}, "prebuilts": {}})
+            collection.write_singles(self.con, {"Jinteki: Personal Evolution": 1, "Ice Wall": 3})
+        before = self.owned()
+        self.construct()
+        self.assertEqual(self.took(201)["Hedge Fund"], min(3, before["Hedge Fund"]))
+        self.assertEqual((self.deck_parts(), self.owned()), ({}, before))  # the set and the copies still count them
 
     def test_a_batch_read_between_two_decks_is_old_for_the_later_deck_only(self):
         with self.con:
             self.con.execute("DELETE FROM batches")
-        self.construct(201)
-        self.construct(202)
-        with self.con:
-            self.con.execute("UPDATE assembled SET assembled_at = CASE deck_id WHEN 201 THEN '2026-01-01T10:00:00' "
-                             "ELSE '2026-01-03T10:00:00' END")
+            for i, at, cards in ((201, "2026-01-01T10:00:00", BUILT), (202, "2026-01-03T10:00:00", OTHER)):
+                self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (?, ?, 1)", (i, at))
+                self.con.executemany("INSERT INTO assembled_cards (deck_id, title, copies) VALUES (?, ?, ?)",
+                                     [(i, t, q) for t, q in cards.items()])
         self.photos("mid", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Enigma": 3}, "2026-01-02T10:00:00")
         self.assertEqual(self.deck_parts(), {"Jinteki: Personal Evolution": [("deck", 201, 1)],
                                              "Hedge Fund": [("deck", 201, 3)], "Ice Wall": [("deck", 201, 3)]})
@@ -199,13 +211,13 @@ class ConstructedTest(unittest.TestCase):
     def test_a_constructed_deck_is_in_the_deck_data_however_short(self):
         def listed():
             js = decks.build(self.con)["js"].decode()
-            return {d["id"]: d["missing"] for d in json.loads(js[js.index("window.DECKS = ") + 15:js.index(";\nwindow.BINDERS = ")])}
+            return {d["id"]: (d["missing"], d.get("far", False))
+                    for d in json.loads(js[js.index("window.DECKS = ") + 15:js.index(";\nwindow.BINDERS = ")])}
         self.again({})
-        self.construct(202)
-        self.assertEqual(listed(), {202: 0})  # its own cards count
-        with self.con:  # copies lost since: five of its cards
-            collection.write_singles(self.con, {"Enigma": -3, "Hedge Fund": -2})
-        self.assertEqual(listed(), {202: 5})  # more than 3 missing: still there, to deconstruct
+        self.assertEqual(listed(), {})
+        self.construct(202)  # with none of its cards: they stay missing
+        self.assertEqual(listed(), {202: (6, True)})  # more than 3 missing: there, to deconstruct, marked far
+        self.assertEqual(decks.build(self.con)["sides"], {})  # and counted nowhere
         self.construct(202, on=False)
         self.assertEqual(listed(), {})
 
@@ -226,22 +238,22 @@ class ConstructedApiTest(unittest.TestCase):
         self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": []})
         j = s.ok("POST", "/api/assembled", {"id": 101, "on": True})
         self.assertEqual((j["ok"], j["assembled"], j["rebuilt"]), (True, [101], True))
-        self.assertEqual(j["state"]["summary"], {"titles": 6, "cards": 15})
+        self.assertEqual(j["state"]["summary"], {"titles": 0, "cards": 0})  # none of its cards owned: still none
         self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": [101]})
-        owned = {r["title"]: r for r in s.ok("GET", "/api/owned")["owned"]}
-        self.assertEqual(owned["Hedge Fund"]["from"], [{"deck": 101, "name": "Test corp deck", "copies": 3}])
-        js = s.get("/api/decks.js")[2]
-        cards = json.loads(js[len("window.CARDS = "):js.index(";\nwindow.DECKS = ")])
-        self.assertEqual((cards["Hedge Fund"]["owned"], cards["Hedge Fund"]["binders"]), (3, ""))
+        self.assertEqual(s.ok("GET", "/api/owned")["owned"], [])
         self.assertEqual(s.ok("POST", "/api/assembled", {"id": 101, "on": True})["rebuilt"], False)  # already
 
         j = s.ok("POST", "/api/assembled", {"id": 101, "on": False})
         self.assertEqual((j["assembled"], j["rebuilt"]), ([], True))
-        self.assertEqual(s.ok("GET", "/api/owned")["owned"], [])
         self.assertEqual(s.post("/api/assembled/out-of-binders", {"deck_id": 101, "on": True})[0], 404)  # no tick
         log = [(c["action"], c["detail"]) for c in s.ok("GET", "/api/changes?limit=2")["changes"]]
         self.assertEqual(log, [("release", {"deck": 101}), ("assemble", {"deck": 101})])
 
+    def test_an_old_list_with_an_id_twice(self):
+        s = self.srv
+        j = s.ok("POST", "/api/assembled", {"import": [101, 101]})
+        self.assertEqual(j["assembled"], [101])
+        s.ok("POST", "/api/assembled", {"id": 101, "on": False})
 
 if __name__ == "__main__":
     unittest.main()

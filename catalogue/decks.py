@@ -14,14 +14,16 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                                           manually added set, or manually added), text, image code
                                    DECKS  published lists (both sides) you can build or are at most max_missing cards
                                           short of (default 3: the most-wanted view looks one card further than the
-                                          deck filters), and every assembled deck however short, best score
+                                          deck filters), and every assembled deck however short (one more than
+                                          max_missing short has "far": the Constructed tab's only), best score
                                           first
                                    BINDERS  each batch's name by its slug: the binders as the page names them
                            cards   CARDS as a dict (fetch_images.py wants its codes); binders: BINDERS as a dict
-                           sides   {side: [buildable, near-miss]}; scanned: decklists read
+                           sides   {side: [buildable, near-miss]}, far decks left out; scanned: decklists read
 summary(result)          those counts in one line
-deck_cards(ids)          the decks with these ids, as the index has them: name, and copies per title (pool.py counts
-                         a constructed deck's cards)
+deck_cards(ids)          the decks with these ids, as the index has them: name, and copies per title (pull.py saves
+                         a constructed deck's cards); any id of identical lists merged finds them
+kept_id(i)               the id the deck browser shows deck i under
 
 Usage: decks.py [--max-missing N] [--js FILE]   build from the database ($NETDECKER_DB): print counts and timings,
                                                 and write the page's data to FILE if given
@@ -63,7 +65,8 @@ class Index:
 
     Lists are kept best score first (then oldest; ties in the order first seen), as columns: list g's pair ids
     are ids[starts[g]:starts[g + 1]], sorted by title; ident[g] is its identity's pair id; deck_id[g] its id (the
-    kept list's, the one the page shows); its JSON object up to
+    kept list's, the one the page shows); group_of maps every list's id, the merged ones' too, to its g; its JSON
+    object up to
     and including "identity" is heads[head_at[g]:head_at[g + 1]], and tail[g] is the rest after "cards"
     ("dupes", "desc"). Encoded once here, so a build only adds "side", "missing" and "cards"."""
 
@@ -85,6 +88,7 @@ class Index:
 
         pair_ids = {}  # (title, copies) -> id
         groups = {}    # a list's pair ids (array bytes) -> [score, date, head, identity pair id, desc, dupes, id]
+        member = {}    # every list's id -> its group's key: a list merged into another keeps its group
         self.scanned = 0
         for f in nrdb.decklist_files():
             with open(f) as fh:
@@ -104,6 +108,7 @@ class Index:
                         continue
                     key = array("I", [pair_ids.setdefault(tq, len(pair_ids)) for tq in sorted(need.items())]).tobytes()
                     score = d["favorites_count"] + d["votes_count"]
+                    member[d["id"]] = key
                     g = groups.get(key)
                     if g:
                         g[5] += 1
@@ -126,8 +131,10 @@ class Index:
         self.pair_json = [enc([t, q]) for t, q in pair_ids]
         self.ids, self.starts, self.ident, self.deck_id = array("I"), array("I", [0]), array("I"), array("I")
         heads, self.head_at, self.tail, tails = bytearray(), array("I", [0]), [], {}
+        at = {}
         for key, (score, date, head, ident, desc, dupes, deck_id) in sorted(groups.items(),
                                                                              key=lambda kv: (-kv[1][0], kv[1][1])):
+            at[key] = len(self.deck_id)
             self.ids.frombytes(key)
             self.starts.append(len(self.ids))
             self.ident.append(ident)
@@ -136,7 +143,8 @@ class Index:
             self.head_at.append(len(heads))
             tail = enc({"dupes": dupes, "desc": desc})[1:]
             self.tail.append(tails.setdefault(tail, tail))  # most are the same few: no description
-        del groups
+        self.group_of = {i: at[k] for i, k in member.items()}
+        del groups, member, at
         self.heads = memoryview(bytes(heads))  # one block, not 73k small ones: the parse's memory can go back
         self.seconds = time.time() - t0
 
@@ -158,17 +166,26 @@ def index():
         return _index
 
 
+def kept_id(i):
+    """The id the deck browser shows deck i under: identical lists are merged under the one kept (the best scored), which
+    a newer list can take over. None for a deck the decklists don't have (or no decklists at all)."""
+    if not DECKLISTS.is_dir():
+        return None
+    ix = index()
+    g = ix.group_of.get(i)
+    return None if g is None else ix.deck_id[g]
+
+
 def deck_cards(ids):
     """{id: (name, {title: copies})} for the decks with these ids, the identity included, as the deck browser has
-    them (a list's cards by title; identical lists merged, under the id of the one kept). A deck the decklists don't
-    have (or no decklists at all) is left out."""
+    them (a list's cards by title; identical lists merged, under the id of the one kept: any of their ids finds them).
+    A deck the decklists don't have (or no decklists at all) is left out."""
     if not DECKLISTS.is_dir():
         return {}
     ix, out = index(), {}
     for i in ids:
-        try:
-            g = ix.deck_id.index(i)
-        except ValueError:  # not in the decklists
+        g = ix.group_of.get(i)
+        if g is None:  # not in the decklists
             continue
         name = json.loads(bytes(ix.heads[ix.head_at[g]:ix.head_at[g + 1]]) + b"}")["name"]
         out[i] = (name, {ix.pair_title[p]: ix.pair_copies[p] for p in ix.ids[ix.starts[g]:ix.starts[g + 1]]})
@@ -192,13 +209,8 @@ def build(con, max_missing=3):
 
     # cards short of each (title, copies) pair; a list is short the sum over its pairs
     have = {t: int(p["copies"]) for t, p in pool.items()}
-    # the constructed (assembled) decks, however short: the Decks page lists them from here
-    assembled = set()
-    for (i,) in con.execute("SELECT deck_id FROM assembled"):
-        try:
-            assembled.add(ix.deck_id.index(i))
-        except ValueError:  # not in the decklists
-            pass
+    # the constructed (assembled) decks, however short: the Decks page lists them from here (by any of a merged list's ids)
+    assembled = {ix.group_of[i] for (i,) in con.execute("SELECT deck_id FROM assembled") if i in ix.group_of}
     short = [max(0, q - have.get(t, 0)) for t, q in zip(ix.pair_title, ix.pair_copies)]
     titles, pair_json, ids, starts = ix.pair_title, ix.pair_json, ix.ids, ix.starts
     decks, used, sides, side_json = [], set(pool), defaultdict(lambda: [0, 0]), {}
@@ -206,15 +218,17 @@ def build(con, max_missing=3):
     for g in range(len(ix.tail)):
         lst = ids[starts[g]:starts[g + 1]]
         missing = sum(map(short.__getitem__, lst))
-        if missing > max_missing and g not in assembled:
+        far = missing > max_missing  # kept only for being constructed: the Constructed tab's, counted nowhere else
+        if far and g not in assembled:
             continue
         ip = ix.ident[g]
         side = rep[titles[ip]]["side_code"]
-        sides[side][0 if missing == 0 else 1] += 1
+        if not far:
+            sides[side][0 if missing == 0 else 1] += 1
         if side not in side_json:
             side_json[side] = enc(side)
         decks.append(b"".join((heads[head_at[g]:head_at[g + 1]], b',"side":', side_json[side],
-                               b',"missing":%d,"cards":[' % missing,
+                               b',"far":true' if far else b"", b',"missing":%d,"cards":[' % missing,
                                b",".join([pair_json[i] for i in lst if i != ip]), b"],", ix.tail[g])))
         used.update(map(titles.__getitem__, lst))
 

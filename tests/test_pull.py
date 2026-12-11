@@ -1,12 +1,12 @@
 """The Pull list's route (pull.py): one place in the binders to take each copy from, fewest binders then fewest pages;
 saved when a deck is constructed, those pockets kept from other decks' routes until the binder is photographed again
 or the deck deconstructed; and the API."""
-import json, tempfile, unittest
+import contextlib, io, json, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 import support
-import db, decks, paths, pull
+import db, decks, paths, pool, pull, switch
 from web import collection
 
 CODES = {"Jinteki: Personal Evolution": "31050", "Hedge Fund": "30075", "Ice Wall": "31077", "Enigma": "31081",
@@ -96,7 +96,7 @@ class RouteTest(unittest.TestCase):
     """On a database: decks 201 and 202 want the same Hedge Fund."""
 
     def setUp(self):
-        folder = Path(tempfile.mkdtemp(dir=support.TMP))
+        folder = self.folder = Path(tempfile.mkdtemp(dir=support.TMP))
         (folder / "decklists").mkdir()
         (folder / "decklists" / "2020-01-01.json").write_text(json.dumps({"data": [
             decklist(201, "Built deck", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Ice Wall": 1}),
@@ -204,8 +204,8 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1]]}})
         self.assertEqual(j["elsewhere"], [["Ice Wall", 1]])
         self.assertEqual(j["missing"], [{"title": "Hedge Fund", "copies": 1, "unowned": 0, "in_use": ["Other deck"]}])
-        k = self.pull(202)  # constructed: its saved route; its Enigma, never photographed, counts as owned (pool.py)
-        self.assertEqual((k["elsewhere"], k["missing"]), ([["Enigma", 1]], []))
+        k = self.pull(202)  # constructed: its saved route; its Enigma never owned, so still missing
+        self.assertEqual((k["elsewhere"], k["missing"]), ([], [{"title": "Enigma", "copies": 1, "unowned": 1, "in_use": []}]))
         for deck, need in ((201, {"Hedge Fund": 2, "Ice Wall": 1}), (202, {"Hedge Fund": 2, "Enigma": 1})):
             j, got = self.pull(deck), {}
             for t, n in [c for b in j["binders"] for p in b["pages"] for c in p["cards"]] + j["elsewhere"] + \
@@ -226,9 +226,57 @@ class RouteTest(unittest.TestCase):
         self.assertEqual([tuple(r) for r in self.con.execute("SELECT deck_id, routed FROM assembled ORDER BY deck_id")],
                          [(201, 1), (202, 1)])
         self.assertFalse(pull.unrouted(self.con))
+        took = {}  # the copies each took: 201 none of red's, read after it; 202 what 201 left
+        for i, t, q in self.con.execute("SELECT deck_id, title, copies FROM assembled_cards"):
+            took.setdefault(i, {})[t] = q
+        self.assertEqual(took, {201: {"Hedge Fund": 2}, 202: {"Hedge Fund": 2, "Enigma": 1}})
+        self.assertEqual(self.con.execute("SELECT name FROM assembled WHERE deck_id = 201").fetchone()[0], "Built deck")
         rows = self.con.execute("SELECT deck_id, batch, pos FROM assembled_route ORDER BY rowid").fetchall()
         self.assertEqual([tuple(r) for r in rows], [(201, "blue", "r1c1"), (201, "blue", "r1c3"),
                                                     (202, "red", "r1c1"), (202, "red", "r1c2"), (202, "blue", "r1c2")])
+
+    def test_a_saved_routes_pocket_showing_another_card_now(self):
+        self.binder("blue", [["Hedge Fund", "Hedge Fund", "Ice Wall"]])
+        self.construct(201)
+        with self.con:  # fixed by hand since: it holds a Wotan
+            self.con.execute("UPDATE pockets SET title = 'Wotan', fixed = 1 WHERE pos = 'r1c1'")
+        j = self.pull(201)
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1], ["Ice Wall", 1]]}})
+        self.assertEqual((j["elsewhere"], j["missing"]), ([["Hedge Fund", 1]], []))
+
+    def test_a_list_merged_into_a_newer_one_stays_constructed(self):
+        """Deck 203: the same cards as 201, scored higher: it takes over 201's list after 201 was constructed."""
+        self.binder("blue", [["Jinteki: Personal Evolution", "Hedge Fund", "Hedge Fund", "Ice Wall"]])
+        self.construct(201)
+        same = decklist(203, "Same deck", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Ice Wall": 1})
+        same["favorites_count"] = 50
+        (self.folder / "decklists" / "2020-01-02.json").write_text(json.dumps({"data": [same]}))
+        self.assertEqual(decks.kept_id(201), 203)
+        self.assertEqual(collection.assembled(), {"assembled": [203]})
+        self.assertEqual(set(decks.deck_cards([201, 203])), {201, 203})
+        js = decks.build(self.con)["js"].decode()
+        ids = [d["id"] for d in json.loads(js[js.index("window.DECKS = ") + 15:js.index(";\nwindow.BINDERS = ")])]
+        self.assertIn(203, ids)
+        self.assertNotIn(201, ids)
+        self.assertTrue(self.pull(203)["saved"])
+        self.assertEqual(self.places(203), {"Blue": {1: [["Hedge Fund", 2], ["Ice Wall", 1]]}})
+        self.assertFalse(self.construct(203))  # constructed already, under 201
+        self.assertTrue(self.construct(203, on=False))
+        self.assertEqual(collection.assembled(), {"assembled": []})
+
+    def test_counting_never_reads_the_decklists(self):
+        self.binder("blue", [["Hedge Fund", "Hedge Fund", "Ice Wall"]])
+        self.construct(201)
+        with mock.patch.object(decks, "index", side_effect=AssertionError("the decklists were read")):
+            pool.card_pool(self.con)
+            pool.base_copies(self.con)
+            pool.owned_cards(self.con)
+            self.assertEqual([(i, name) for i, name, *_ in pool.constructed(self.con)], [(201, "Built deck")])
+            with contextlib.redirect_stdout(io.StringIO()):
+                db.report(self.con)
+            with self.con:
+                collection.write_products(self.con, {"packs": {"core": 1}, "prebuilts": {}})
+                self.assertNotIn("drops_error", switch.move(self.con))
 
     def test_a_deck_the_decklists_dont_have(self):
         with self.assertRaises(collection.NotFound):
@@ -257,6 +305,47 @@ class PullApiTest(unittest.TestCase):
         s.ok("POST", "/api/assembled", {"id": 101, "on": False})
         self.assertEqual(s.get("/api/pull/999")[0], 404)
         self.assertEqual(s.get("/api/pull/abc")[0], 404)
+
+
+@unittest.skipUnless(shutil.which("node"), "node isn't installed")
+class PullPageTest(unittest.TestCase):
+    """The Decks page's Pull tab (decks.js pullOf and pullTab), run in node: what it shows while the Pull list is on
+    its way, and an answer that comes after a newer one is dropped."""
+
+    def run_page(self, script):
+        src = (support.CAT / "site" / "decks.js").read_text()
+        harness = """
+const src = %s;
+const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const esc = (s) => String(s), $ = () => ({ hidden: false }), CARDS = {};
+let shown = { id: 1, tab: "pull" }, opened = 0, answers = [];
+const openDeck = () => { opened++; };
+const api = () => new Promise((ok) => answers.push(ok));
+eval(grab(/const pulls = [^\\n]+/).replace("const ", "var "));
+eval(grab(/function pullOf\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function pullTab\\([\\s\\S]+?\\n}\\n/));
+const line = () => "";
+const empty = { binders: [], elsewhere: [], missing: [] };
+(async () => { %s })().catch((e) => { console.error(e); process.exit(1); });
+""" % (json.dumps(src), script)
+        r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_working_out_while_on_its_way(self):
+        out = self.run_page('console.log(pullTab({ id: 1, cards: [] }));')
+        self.assertIn("Working out the Pull list…", out)
+
+    def test_an_old_answer_is_dropped(self):
+        out = self.run_page("""
+pullOf({ id: 1 });                  // asked
+pulls.clear(); pullOf({ id: 1 });   // the data changed: asked again
+answers[1]({ ...empty, elsewhere: [["New", 1]] });
+await new Promise((r) => setTimeout(r));
+answers[0]({ ...empty, elsewhere: [["Old", 1]] });
+await new Promise((r) => setTimeout(r));
+console.log(JSON.stringify(pulls.get(1).elsewhere));""")
+        self.assertEqual(json.loads(out), [["New", 1]])
 
 
 if __name__ == "__main__":

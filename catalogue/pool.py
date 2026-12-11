@@ -3,19 +3,22 @@
 The photos are the source of truth. A card's copies owned are:
   the photos: each batch's counted pockets, with its corrections (collection);
   plus the sets manually added (products: one box's quantities x count), each card trimmed by its set check;
-  plus the cards of each deck you've constructed (the assembled table), less those the photos from before then still
-  show, until it's deconstructed (deck_parts);
+  plus the cards each deck you've constructed took (assembled_cards), less those the photos from before then and the
+  manually added sets and copies still count, until it's deconstructed (deck_parts);
   plus the copies manually added or manually removed (singles), per card and set.
 A manually added set is a set that isn't in a binder: its copies add to the photos', and nothing is shared out between
 them. Constructing a deck takes its cards out of the binders: they're unseen too, but never counted twice, since until
-the binders are photographed again the photos still show them. The Decks page reserves the deck's cards from the
+the binders are photographed again the photos still show them, and a manually added set or copies still count theirs.
+A deck counts only the copies you had free when it was constructed (pull.py saves them): a card missing then stays
+missing. The Decks page reserves the deck's cards from the
 copies owned, so other decks are checked as before. The sets the photos show (suggest_sets.recognise) only label photographed cards:
 they add nothing.
 
 collection(con)  what the binders hold, per title: the copies each batch's counted pockets hold (a pocket's own number
                  of cards, else its batch's cards per pocket), plus its corrections (copies, not multiplied)
-constructed(con) the decks constructed (assembled), and their cards
-deck_parts(con, coll, decks)  the copies those decks add: theirs less what the photos from before still show
+constructed(con) the decks constructed (assembled), and the copies each took (assembled_cards)
+deck_parts(con, coll, decks, other)  the copies those decks add: theirs less what the photos from before, the sets and
+                 the singles still count
 card_pool(con)   copies owned per title, as above, with where each copy comes from
 base_copies(con) copies owned per title before the singles: the photos, the manually added sets and the constructed
                  decks' cards
@@ -90,28 +93,31 @@ def set_checks(con):
 
 def constructed(con):
     """The decks constructed (the assembled table): [(deck id, name, {title: copies}, assembled_at)], in the order they
-    were constructed, the identity included (decks.deck_cards). A deck the decklists don't have is left out."""
-    rows = con.execute("SELECT deck_id, assembled_at FROM assembled ORDER BY assembled_at, deck_id").fetchall()
-    if not rows:
-        return []
-    import decks  # here: decks.py imports this module
-    found = decks.deck_cards([r[0] for r in rows])
-    return [(i, *found[i], at) for i, at in rows if i in found]
+    were constructed: the copies of each card the deck took, the identity included (assembled_cards, saved by pull.py;
+    none yet for a deck whose cards aren't saved). Never the decklists."""
+    took = defaultdict(dict)
+    for i, t, q in con.execute("SELECT deck_id, title, copies FROM assembled_cards"):
+        took[i][t] = q
+    return [(i, name, took[i], at) for i, name, at in
+            con.execute("SELECT deck_id, name, assembled_at FROM assembled ORDER BY assembled_at, deck_id")]
 
 
-def deck_parts(con, coll, decks):
-    """{title: [(deck id, copies)]}: the copies each constructed deck (constructed) adds, none at 0. A deck adds its
-    copies of a card less the overlap: the copies of it that batches whose photos were read by the time it was
-    constructed (photos_at <= assembled_at) still show, corrections included, which another deck hasn't taken already.
-    Decks go in the order they were constructed. So the binders' old photos keep showing the cards and nothing is added,
+def deck_parts(con, coll, decks, other=None):
+    """{title: [(deck id, copies)]}: the copies each constructed deck (constructed) adds, none at 0. A deck adds the
+    copies of a card it took less the overlap: the copies still counted without it, which another deck hasn't taken
+    already. Those are the manually added sets' and copies' (other: {title: copies}), and those that batches whose
+    photos were read by the time it was constructed (photos_at <= assembled_at) still show, corrections included. Decks
+    go in the order they were constructed. So the binders' old photos keep showing the cards and nothing is added,
     until they're photographed again (a batch read later shows only what's left)."""
     if not decks:
         return {}
+    other = other or {}
     read = {r[0]: r[1] or "" for r in con.execute("SELECT slug, photos_at FROM batches")}
     taken, out = defaultdict(int), defaultdict(list)
     for i, _, got, at in decks:
         for t, q in got.items():
             old = sum(k for b, k in coll[t]["by_batch"].items() if read.get(b, "") <= at) if t in coll else 0
+            old = max(0, old + other.get(t, 0))
             overlap = min(q, max(0, old - taken[t]))
             taken[t] += overlap
             if q - overlap:
@@ -125,7 +131,7 @@ def card_parts(con, coll=None, decks=None):
       ("set", code, n)     a manually added set's copies: one box's quantity x count, or the copies its set check says
                            you have (never more than the set holds); none when that's 0
       ("deck", id, n)      a constructed deck's copies of the card, less those the photos from before it was
-                           constructed still show (deck_parts); unseen. None when that's 0
+                           constructed, the sets and the singles still count (deck_parts); unseen. None when that's 0
       ("added", set, n)    a singles row: copies manually added in that set ('' when not known)
       ("removed", set, -n) a singles row: copies manually removed (lost, traded)
     Singles rows for a card the card data doesn't have are left out. decks: constructed(con), if read already."""
@@ -141,11 +147,17 @@ def card_parts(con, coll=None, decks=None):
             give = min(q, chk["owned"]) if chk else q
             if give:
                 parts[t].append(("set", code, give))
-    for t, ds in deck_parts(con, coll, constructed(con) if decks is None else decks).items():
+    singles = [(r["title"], r["code"], r["copies"]) for r in
+               con.execute("SELECT title, code, copies FROM singles ORDER BY title, code") if r["title"] in lat]
+    other = defaultdict(int)  # the sets' and singles' copies: a deck's cards may have come from them
+    for t, ps in parts.items():
+        other[t] += sum(n for kind, _, n in ps if kind == "set")
+    for t, _, n in singles:
+        other[t] += n
+    for t, ds in deck_parts(con, coll, constructed(con) if decks is None else decks, other).items():
         parts[t] += [("deck", i, n) for i, n in ds]
-    for r in con.execute("SELECT title, code, copies FROM singles ORDER BY title, code"):
-        if r["title"] in lat:
-            parts[r["title"]].append(("added" if r["copies"] > 0 else "removed", r["code"], r["copies"]))
+    for t, code, n in singles:
+        parts[t].append(("added" if n > 0 else "removed", code, n))
     return parts
 
 

@@ -13,11 +13,13 @@ the Pull list lists the rest of its cards.
 A constructed deck's route is saved when it's constructed (assembled_route) and is its Pull list from then on. Other
 routes treat those copies as gone from their pockets while the batch's photos are from before that deck was
 constructed (photos_at <= assembled_at): a binder photographed again shows what's left. Deconstructing a deck deletes
-its route. A deck constructed before routes were saved gets one on first use, in the order the decks were constructed,
-from the batches read by then and the pockets earlier decks' routes left. Copies owned don't depend on routes (pool.py).
+its route. Saved with the route: the copies of each card the deck took (assembled_cards), what pool.py counts it by. A
+deck constructed before these were saved gets them on first use, in the order the decks were constructed, from the
+batches read by then and the pockets earlier decks' routes left.
 
 pull_list(con, deck_id)  the Pull list: the route by binder and page, the cards not in your binders, and those missing
-save_routes(con)         work out and keep the route of every constructed deck that has none (when one is constructed)
+save_routes(con)         save the copies and route of every constructed deck that has none (when one is constructed)
+stored_id(con, deck_id)  the id a deck is constructed under (identical lists are merged under one id)
 """
 from collections import defaultdict
 
@@ -94,34 +96,73 @@ def plan(need, held, pages):
     return route
 
 
-def deck_need(deck_id):
-    """The copies of each card the deck needs, its identity left out (the Pull list's cards); None for a deck the
-    decklists don't have."""
-    found = decks.deck_cards([deck_id]).get(deck_id)
-    if not found:
-        return None
+def without_identity(cards):
+    """A deck's cards but its identity: what the Pull list and the route pull."""
     lat = nrdb.latest()
-    return {t: q for t, q in found[1].items() if lat.get(t, {}).get("type_code") != "identity"}
+    return {t: q for t, q in cards.items() if lat.get(t, {}).get("type_code") != "identity"}
+
+
+def stored_id(con, deck_id):
+    """The id deck_id is constructed under (the assembled table's): itself, or another id of the same list, identical
+    lists being merged under the best scored one; None when it isn't constructed."""
+    ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled")]
+    if deck_id in ids:
+        return deck_id
+    k = decks.kept_id(deck_id)
+    return next((i for i in ids if k is not None and decks.kept_id(i) == k), None)
+
+
+def reserved(con):
+    """[(deck id, name, {title: copies}, assembled_at)]: each constructed deck's cards, as the Decks page reserves them
+    (all of the deck's, the identity included, by the decklists; else the copies it took), in the order constructed."""
+    rows = pool.constructed(con)
+    found = decks.deck_cards([r[0] for r in rows])
+    return [(i, *(found.get(i) or (name, took)), at) for i, name, took, at in rows]
+
+
+def free_copies(owned, cards, others):
+    """{title: copies} of cards the deck can have: owned, less the others' reservations (reserved()), never more than
+    the deck's own copies."""
+    return {t: min(q, max(0, owned.get(t, 0) - sum(got.get(t, 0) for _, _, got, _ in others))) for t, q in cards.items()}
 
 
 def save_routes(con):
-    """Work out and keep the route of every constructed deck that has none (assembled.routed 0), in the order they were
-    constructed, each from the batches read by the time it was constructed and the pockets earlier decks' routes left
-    (inside the caller's transaction). Run when a deck is constructed, and on first use for decks constructed before
-    routes were saved. A deck the decklists don't have is left until they do."""
-    for i, at in con.execute("SELECT deck_id, assembled_at FROM assembled WHERE routed = 0 "
-                             "ORDER BY assembled_at, deck_id").fetchall():
-        need = deck_need(i)
-        if need is None:
+    """Save the cards and route of every constructed deck that has none (assembled.routed 0), in the order they were
+    constructed (inside the caller's transaction). Run when a deck is constructed, and on first use for decks
+    constructed before they were saved. A deck the decklists don't have is left until they do. Returns the decks done.
+      cards  the copies it took (assembled_cards): of each card, what you had free when it was constructed: the copies
+             owned without it, less those in batches read after it (they can't have held its cards), less the earlier
+             constructed decks' reservations. A card missing then stays missing (pool.py counts these)
+      route  from the batches read by the time it was constructed and the pockets earlier decks' routes left"""
+    rows = con.execute("SELECT deck_id, assembled_at FROM assembled WHERE routed = 0 ORDER BY assembled_at, deck_id"
+                       ).fetchall()
+    found = decks.deck_cards([i for i, _ in rows]) if rows else {}
+    done = []
+    for i, at in rows:
+        if i not in found:
             continue
+        name, cards = found[i]
+        coll = pool.collection(con)
+        owned = {t: r["copies"] for t, r in pool.card_pool(con, coll).items()}
+        read = {r[0]: r[1] or "" for r in con.execute("SELECT slug, photos_at FROM batches")}
+        for t in cards:
+            later = sum(n for b, n in coll[t]["by_batch"].items() if read.get(b, "") > at) if t in coll else 0
+            owned[t] = owned.get(t, 0) - later
+        earlier = [r for r in reserved(con) if (r[3], r[0]) < (at, i)]
+        took = free_copies(owned, cards, earlier)
+        con.execute("DELETE FROM assembled_cards WHERE deck_id = ?", (i,))
+        con.executemany("INSERT INTO assembled_cards (deck_id, title, copies) VALUES (?, ?, ?)",
+                        [(i, t, n) for t, n in sorted(took.items()) if n > 0])
         con.execute("DELETE FROM assembled_route WHERE deck_id = ?", (i,))
         con.executemany("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) VALUES (?, ?, ?, ?, ?, ?)",
-                        [(i, *r) for r in plan(need, pockets(con, i, at), page_numbers(con))])
-        con.execute("UPDATE assembled SET routed = 1 WHERE deck_id = ?", (i,))
+                        [(i, *r) for r in plan(without_identity(took), pockets(con, i, at), page_numbers(con))])
+        con.execute("UPDATE assembled SET routed = 1, name = ? WHERE deck_id = ?", (name, i))
+        done.append(i)
+    return done
 
 
 def unrouted(con):
-    """Whether a constructed deck the decklists have has no route saved yet (save_routes has work to do)."""
+    """Whether a constructed deck the decklists have has no cards and route saved yet (save_routes has work to do)."""
     ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled WHERE routed = 0")]
     return bool(ids and decks.deck_cards(ids))
 
@@ -132,31 +173,33 @@ def pull_list(con, deck_id):
       binders    the route, [{batch, name, pages: [{page, cards: [[title, copies]]}]}], by binder (in the order taken)
                  and page (in page order), each page's cards in reading order
       elsewhere  [[title, copies]]: copies you own that the route can't place in a pocket (manually added, in a
-                 manually added set, or a binder's copies added on its Cards tab), by title
+                 manually added set, a binder's copies added on its Cards tab, or a saved route's pocket that shows
+                 another card now), by title
       missing    [{title, copies, unowned, in_use}], by title: copies the deck can't have. unowned: those you don't own;
                  in_use: the constructed decks the rest are in
     The copies the deck can have, as the Decks page counts them: owned (pool.card_pool), less the other constructed
-    decks' (the identity included). saved: a constructed deck's route is the one kept when it was constructed (a pocket
-    whose photo has gone from its batch is left out); another deck's is worked out now, around the pockets constructed
-    decks took. Run save_routes first. LookupError for a deck the decklists don't have."""
-    need = deck_need(deck_id)
-    if need is None:
+    decks' (reserved()). saved: a constructed deck's route is the one kept when it was constructed (a pocket whose photo
+    has gone from its batch, or that shows another card now, is left out); another deck's is worked out now, around
+    the pockets constructed decks took. Any id of identical lists merged finds the deck. Run save_routes first.
+    LookupError for a deck the decklists don't have."""
+    found = decks.deck_cards([deck_id]).get(deck_id)
+    if found is None:
         raise LookupError(f"no deck {deck_id} in the decklists")
-    built = pool.constructed(con)
-    owned = {t: r["copies"] for t, r in pool.card_pool(con, decks=built).items()}
-    can, missing = {}, []
+    need = without_identity(found[1])
+    mine = stored_id(con, deck_id)
+    others = [r for r in reserved(con) if r[0] != mine]
+    owned = {t: r["copies"] for t, r in pool.card_pool(con).items()}
+    can, missing = free_copies(owned, need, others), []
     for t, q in sorted(need.items()):
-        users = [(name, got[t]) for i, name, got, _ in built if i != deck_id and got.get(t)]
-        can[t] = min(q, max(0, owned.get(t, 0) - sum(n for _, n in users)))
         if can[t] < q:
             unowned = min(q - can[t], max(0, q - owned.get(t, 0)))
             missing.append({"title": t, "copies": q - can[t], "unowned": unowned,
-                            "in_use": [name for name, _ in users] if q - can[t] > unowned else []})
+                            "in_use": [name for _, name, got, _ in others if got.get(t)] if q - can[t] > unowned else []})
     pages = page_numbers(con)
-    saved = con.execute("SELECT 1 FROM assembled WHERE deck_id = ?", (deck_id,)).fetchone() is not None
-    if saved:
+    if mine is not None:
+        now = {(r[0], r[1], r[2]): r[3] for r in con.execute("SELECT batch, photo, pos, title FROM pockets")}
         route = [tuple(r) for r in con.execute("SELECT batch, photo, pos, title, copies FROM assembled_route "
-                                               "WHERE deck_id = ? ORDER BY rowid", (deck_id,))]
+                                               "WHERE deck_id = ? ORDER BY rowid", (mine,)) if now.get(tuple(r)[:3]) == r[3]]
     else:
         route = plan(can, pockets(con, deck_id), pages)
     left = dict(can)
@@ -169,7 +212,7 @@ def pull_list(con, deck_id):
         left[t] -= n
         cards = binders.setdefault(b, {}).setdefault(pages[b, ph], {})
         cards.setdefault(t, [pos_order(pos), 0])[1] += n
-    return {"deck": deck_id, "saved": saved, "binders": [
+    return {"deck": deck_id, "saved": mine is not None, "binders": [
         {"batch": b, "name": names.get(b, b), "pages": [
             {"page": p, "cards": [[t, n] for t, (_, n) in sorted(cards.items(), key=lambda kv: kv[1][0])]}
             for p, cards in sorted(ps.items())]}

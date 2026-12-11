@@ -72,6 +72,7 @@ main { padding: 16px 20px; }
 .line.short .where { color: var(--missing); }
 .pline { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 4px 6px; }
 .pline .pg { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pwait { color: var(--muted); margin: 0; }
 .pips { color: var(--accent); letter-spacing: 1px; font-size: 10px; margin-left: 4px; vertical-align: 1px; }
 .ctext { grid-column: 1 / -1; font-size: 13px; color: var(--muted); padding: 6px 0 8px; display: grid; grid-template-columns: 120px 1fr; gap: 12px; }
 .ctext img { width: 120px; border-radius: 6px; }

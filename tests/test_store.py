@@ -139,18 +139,22 @@ class SchemaTest(unittest.TestCase):
 
     def test_a_schema_7_database_gets_when_its_photos_were_first_read(self):
         path = Path(tempfile.mkdtemp(dir=support.TMP)) / "v7.db"
-        schema7 = db.SCHEMA.replace(",\n  photos_at TEXT", "").replace(",\n  routed INTEGER NOT NULL DEFAULT 0", "")
-        schema7 = re.sub(r"CREATE TABLE IF NOT EXISTS assembled_route \(.*?\);", "", schema7, flags=re.S)
+        schema7 = db.SCHEMA.replace(",\n  photos_at TEXT", "").replace(",\n  name TEXT NOT NULL DEFAULT '',\n  routed "
+                                                                       "INTEGER NOT NULL DEFAULT 0", "")
+        schema7 = re.sub(r"CREATE TABLE IF NOT EXISTS assembled_(route|cards) \(.*?\);", "", schema7, flags=re.S)
         self.assertNotIn("photos_at", schema7)
         self.assertNotIn("routed", schema7)
         old = sqlite3.connect(path)
         old.executescript(schema7 + "INSERT INTO meta VALUES ('schema_version', '7');"
                           "INSERT INTO assembled VALUES (101, '2026-01-01T10:00:00');"
                           "INSERT INTO batches (slug, name, imported_at) VALUES ('b1', 'B1', '2026-03-01T10:00:00'), "
-                          "('b2', 'B2', '2026-03-02T10:00:00'), ('b3', 'B3', NULL);"
-                          # b1: read on 1 February, then again; b2: no import in the log
+                          "('b2', 'B2', '2026-03-02T10:00:00'), ('b3', 'B3', NULL), ('b4', 'B4', '2026-03-04T10:00:00');"
+                          # b1: read on 1 February, then again; b2: its earliest import in the log read something
+                          # already (a log trimmed before it); b4: no import in the log; b3: never read
                           "INSERT INTO changes (at, action, detail) VALUES "
                           "('2026-02-01T10:00:00', 'import-batch', '{\"batch\": \"b1\", \"before\": []}'), "
+                          "('2026-02-05T10:00:00', 'import-batch', '{\"batch\": \"b2\", \"before\": [{\"title\": "
+                          "\"Wotan\", \"pockets\": 1}]}'), "
                           "('2026-03-01T10:00:00', 'import-batch', '{\"batch\": \"b1\", \"before\": [{\"title\": "
                           "\"Wotan\", \"pockets\": 1}]}');")
         old.commit()
@@ -158,13 +162,13 @@ class SchemaTest(unittest.TestCase):
         con = db.connect(path)
         self.assertEqual(db.schema_version(con), 8)
         self.assertEqual(db.rows(con, "SELECT slug, photos_at FROM batches ORDER BY slug"), [
-            {"slug": "b1", "photos_at": "2026-02-01T10:00:00"}, {"slug": "b2", "photos_at": "2026-03-02T10:00:00"},
-            {"slug": "b3", "photos_at": None}])
+            {"slug": "b1", "photos_at": "2026-02-01T10:00:00"}, {"slug": "b2", "photos_at": "2026-02-05T10:00:00"},
+            {"slug": "b3", "photos_at": None}, {"slug": "b4", "photos_at": ""}])  # b4: older than any deck
         self.assertEqual(db.rows(con, "SELECT * FROM assembled"),  # constructed then: counts from then (pool.py), and
-                         [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00", "routed": 0}])  # its route to save
+                         [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00", "name": "", "routed": 0}])  # to save
         self.assertEqual(db.rows(con, "SELECT * FROM assembled_route"), [])
         db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
-        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 2)
+        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 3)
         fresh = fresh_db()  # a new database has it from the start
         self.assertIn("photos_at", {r["name"] for r in fresh.execute("PRAGMA table_info(batches)")})
 

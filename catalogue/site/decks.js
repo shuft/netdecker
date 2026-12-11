@@ -16,7 +16,8 @@ const PAGE = 60;
 const state = { freeAsm: localStorage.getItem("wantedFreeAssembled") === "1", side: "runner", miss: 0, factions: new Set(), identity: "", from: "", to: "", minscore: 0, q: "", sort: "score", shown: PAGE };
 const factionOf = (d) => CARDS[d.identity] ? CARDS[d.identity].faction : "";
 
-function sideDecks() { return DECKS.filter((d) => d.side === state.side); }
+// d.far: a constructed deck too short for the lists, there for the Constructed tab only
+function sideDecks() { return DECKS.filter((d) => d.side === state.side && !d.far); }
 const oldHash = () => {   // the Constructed tab's old address
   if (location.hash === "#assembled") history.replaceState(history.state, "", "#constructed");
 };
@@ -380,11 +381,13 @@ function cardsTab(d) {
 
 // The Pull list, as the server works it out (api/pull): the route through the binders, one place to take each copy
 // from (binder, then page), then the copies not in your binders, then those missing. The page only draws it.
-const pulls = new Map();   // deck id -> its Pull list, null while it's on its way, or {error}
+const pulls = new Map();   // deck id -> its Pull list, {asked} while it's on its way, or {error}
 function pullOf(d) {
   if (!pulls.has(d.id)) {
-    pulls.set(d.id, null);
+    const asked = {};   // this request: an answer to an older one (the data changed since) is dropped
+    pulls.set(d.id, { asked });
     api(`api/pull/${d.id}`).then((r) => r, (e) => ({ error: e.message })).then((r) => {
+      if ((pulls.get(d.id) || {}).asked !== asked) return;
       pulls.set(d.id, r);
       if (shown && shown.id === d.id && shown.tab === "pull" && !$("drawer").hidden) openDeck(d.id, "pull");
     });
@@ -394,7 +397,7 @@ function pullOf(d) {
 
 function pullTab(d) {
   const r = pullOf(d);
-  if (!r) return "";
+  if (r.asked) return '<p class="pwait">Working out the Pull list…</p>';
   if (r.error) return `<div class="missing">${esc(r.error)}</div>`;
   const copies = (xs) => xs.reduce((n, [, q]) => n + q, 0);
   const group = (h, xs, lines) => xs.length ? `<div class="group"><h3>${esc(h)} (${copies(xs)})</h3>${lines}</div>` : "";
