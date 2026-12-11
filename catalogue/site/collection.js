@@ -594,7 +594,7 @@ function poll(name) {
       card.querySelector(".fill").style.width = Math.min(100, 100 * done / total) + "%";
       const last = (s.log.filter((l) => l.trim()).pop() || "").slice(0, 300);
       card.querySelector(".log").textContent = pass >= 0 ? `Reading the photos, round ${pass + 1} of 3: ${runs[pass]} of ${s.photos} done`
-        : "Reading each card on its own, then counting up";
+        : "Processing each card, then counting";
       card.querySelector(".log").title = last;   // the last line of the processing log, for when something goes wrong
     } else if (s.running && !card) await loadBatches();
     if (!s.running) {
@@ -1361,7 +1361,7 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         ${pickSet(k) ? `<b>${esc(k.title)}: pick its set</b><span>${esc(photo)} · ${esc(posWords(k.pos))}</span>`
           : `<b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
-        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "the reads didn't agree" : "read differently on its own"}</span>`}</button>`).join("")}</div>` : "")
+        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "unsure which card" : "close-up shows another card"}</span>`}</button>`).join("")}</div>` : "")
     // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
         <p>${esc(c.review)}</p>
@@ -1537,8 +1537,8 @@ $("pdrawer").addEventListener("click", (e) => {   // Turn left / Turn right, in 
 function renderGbar() {
   const two = GED.pages.length === 2, turned = !!GED.turn;
   $("gread").textContent = turned ? "Save and read this photo again" : "Save and read these cards again";
-  $("greadhint").textContent = turned ? "Reads the whole photo again, then each card on its own: about 2 minutes."
-    + (GED.touched || GED.hand ? "" : " Leave the grid as it is and the new reads will find the pockets.") : "Reads each card in the grid on its own, about 10 seconds a card.";
+  $("greadhint").textContent = turned ? "Processes the photo again, then each card: about 2 minutes."
+    + (GED.touched || GED.hand ? "" : " Leave the grid as it is to find the pockets again.") : "Processes each card in the grid: about 10 seconds a card.";
   $("gsave").hidden = turned; $("gacts").classList.toggle("one", turned);   // a turned photo has to be read again
   $("gpages").querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.pages === GED.pages.length));
   const sel = (p, k) => `<select data-page="${p}" data-k="${k}">${[1, 2, 3].map((n) => `<option${GED.pages[p][k] === n ? " selected" : ""}>${n}</option>`).join("")}</select>`;
