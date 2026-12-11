@@ -135,7 +135,7 @@ function buildFactionFilters() {
   for (const d of sideDecks()) if (inScope(d)) counts[factionOf(d)] = (counts[factionOf(d)] || 0) + 1;
   const fs = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
   $("factions").innerHTML = fs.map((f) => `
-    <label class="row"><input type="checkbox" value="${f}" ${state.factions.has(f) ? "checked" : ""}>
+    <label class="chip"><input type="checkbox" value="${f}" ${state.factions.has(f) ? "checked" : ""}>
       <span class="dot" data-f="${esc(f)}"></span>${FACTION_NAMES[f] || f}
       <span class="fnum">${counts[f]}</span></label>`).join("");
 }

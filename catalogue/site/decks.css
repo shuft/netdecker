@@ -18,7 +18,17 @@ aside h2:first-child { margin-top: 0; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { flex: 1; border: 0; background: none; padding: 7px 0; font: inherit; cursor: pointer; color: var(--muted); }
 .seg button.on { background: var(--accent); color: #fff; }
-label.row { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; }
+/* the faction filters: toggle chips. The checkbox stays (hidden, still focusable and read out); the label is the chip. */
+#factions { display: flex; flex-wrap: wrap; gap: 6px; }
+label.chip { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line);
+  border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+label.chip:hover { border-color: var(--muted); }
+label.chip:has(input:checked) { background: var(--own); border-color: var(--accent); color: var(--ink); }
+label.chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+label.chip input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+label.chip .fnum { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { label.chip { transition: none; } }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 select, input[type=search], input[type=number], input[type=date] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--field); color: var(--ink); }
 select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer;
@@ -124,7 +134,6 @@ aside > [hidden] + h2 { margin-top: 0; }
 .want .unlocks a { display: block; color: var(--ink); text-decoration: none; padding: 1px 0; }
 .want .unlocks a:hover { color: var(--accent); }
 #freehint { margin-top: 6px; }
-label.row .fnum { margin-left: auto; color: var(--muted); }
 .want .wlead { margin: 6px 0 2px; }
 .want .wnone { margin-top: 6px; }
 /* A faction's colour, from the element's data-f: the dot in the filters, the edge of a deck or of a wanted card. */
