@@ -164,9 +164,9 @@ def one_photo(name, photo, read, gone):
     if not (paths.RUNS / s / "jpeg" / f"{photo}.jpg").is_file():
         raise ValueError(gone)
     if name in BUSY:
-        raise ValueError(f"{name} is being read: wait for it to finish")
+        raise ValueError(f"{name} is being processed: wait for it to finish")
     if read and running_batch():
-        raise ValueError(f"already reading {running_batch()!r}; one batch at a time")
+        raise ValueError(f"Already processing {running_batch()}: one batch at a time")
     return s, had
 
 
@@ -250,7 +250,7 @@ def write_pocket(con, name, body):
         if cards is not None and (type(cards) is not int or cards not in db.POCKET_CARDS):
             raise ValueError("copies in this pocket: a whole number from 1 to 4, or null for the batch's number")
         if name in BUSY:
-            raise ValueError(f"{name!r} is being read; wait for it to finish")
+            raise ValueError(f"{name} is being processed: wait for it to finish")
     if body.get("revert"):
         new.update(fixed=0, title=row["read_title"] if row["read_state"] == "voted" else "",
                    printing=row["read_printing"], note="")

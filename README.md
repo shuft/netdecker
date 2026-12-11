@@ -64,7 +64,7 @@ Netdecker sends each photo to an AI server that speaks the OpenAI API and has a 
 own hardware (Ollama, LM Studio, llama.cpp's server, vLLM) or a hosted service. On **Settings, AI configuration**,
 set its address (for example `http://host.docker.internal:11434/v1` for Ollama on the same computer; without
 Compose, add `--add-host=host.docker.internal:host-gateway` to `docker run` for that), an API key if it needs one,
-and pick the model. **Test read** tries it on a photo.
+and pick the model. **Test** tries it on a photo.
 
 Good photos make good readings: one binder page per photo, flat, in even light, with the card names readable. A
 batch of photos goes in as a zip, on **My collection**.
@@ -89,7 +89,7 @@ location /netdecker/ {
     proxy_set_header        Host $http_host;
     client_max_body_size    0;      # zips of photos
     proxy_request_buffering off;
-    proxy_read_timeout      600s;   # Test read
+    proxy_read_timeout      600s;   # Test
 }
 ```
 

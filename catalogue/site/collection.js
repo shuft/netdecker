@@ -547,17 +547,17 @@ function batchCard(b, running) {
   return `<div class="bcard" data-name="${esc(b.name)}">
     <div class="ttl"><b title="${esc(b.name)}">${esc(b.name)}</b>${pill}</div>
     <div class="meta">${b.cards_only ? `photos missing · added ${b.added}` : `${b.photos} photo${b.photos === 1 ? "" : "s"} · added ${b.added}`}${b.processed
-      ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${nCopies(b.cards)} read` : ""}</div>
+      ? ` · ${SIDE_NAMES[b.side] || "Mixed"} · ${nCopies(b.cards)} recognised` : ""}</div>
     ${uncheckedLine(b)}
     <div class="meta hsum"><span title="${esc(hintText(b.side, b.hints, true))}">${esc(hintText(b.side, b.hints))}</span>
       <button class="linkbtn" data-act="hints" ${b.running || b.cards_only || confirming === b.name ? "disabled" : ""}
         ${b.cards_only ? `title="${NO_PHOTOS}"` : ""}>${Object.keys(b.hints || {}).length ? "Edit" : "Add hints"}</button></div>
     ${b.running ? `<div><div class="prog"><i class="fill"></i></div><div class="log meta">Starting…</div></div>` : ""}
     ${confirming === b.name ? `<div class="confirm">${b.cards_only
-        ? `<p>Remove the ${nCopies(b.cards)} read from <b>${esc(b.name)}</b> from your collection? Your decks are updated to match. This can't be undone.</p>
+        ? `<p>Remove <b>${esc(b.name)}</b>'s ${nCopies(b.cards)} from your collection? Your decks are updated to match. This can't be undone.</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span><button class="btn danger solid" data-act="drop-cards">Remove cards</button></div>`
         : b.processed
-        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${nCopies(b.cards)} (${nCards(b.titles)}) read from them?</p>
+        ? `<p>Delete the ${nPhotos(b.photos)} in <b>${esc(b.name)}</b> for good. What about the ${nCopies(b.cards)} (${nCards(b.titles)}) recognised on them?</p>
            <div class="row"><button class="btn" data-act="keep">Cancel</button><span class="grow"></span>
              <button class="btn" data-act="keep-cards" title="Deletes the photos; the cards stay in your collection">Keep cards</button>
              <button class="btn danger solid" data-act="drop-cards" title="Deletes the photos and takes their cards out of your collection">Delete cards too</button></div>`
