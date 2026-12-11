@@ -1130,6 +1130,16 @@ function flagWords(f, k) {
   if (f.startsWith("accepted, but")) return "Recognised, but not placed on the photo.";
   return f;
 }
+function todoReason(k) {   // why a pocket is in To check, in a few words: from the first part of its flag that says (flags join with "; ")
+  if (k.state === "review") return "unsure which card";
+  for (const f of (k.flag || "").split("; ")) {
+    if (f === "close-up read: no card") return "close-up shows no card";
+    if (f.startsWith("close-up read: ")) return "close-up shows another card";
+    if (f === "the photo shows an empty sleeve here") return "photo shows an empty sleeve";
+    if (f === "accepted, but which pocket it's in isn't clear") return "not placed on the photo";
+  }
+  return "needs verification";
+}
 function fillTitles() {   // every card title, for the pocket editor's Card box
   if ($("alltitles").options.length || !CARDLIST || !CARDLIST.length) return;
   $("alltitles").innerHTML = CARDLIST.map((c) => `<option value="${esc(c.title)}"></option>`).join("");
@@ -1361,7 +1371,7 @@ function renderTodo() {   // the header's "N to check": what this batch still ne
     + (items.length ? `<div class="ptodo">${items.map(({ i, photo, k }) => `<button class="item" data-goto="${i}" data-pos="${esc(k.pos)}">
         ${pickSet(k) ? `<b>${esc(k.title)}: pick its set</b><span>${esc(photo)} · ${esc(posWords(k.pos))}</span>`
           : `<b>${esc(k.title || guess(k) || "Not recognised")}${k.state === "review" ? "?" : ""}</b>
-        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${k.state === "review" ? "unsure which card" : "close-up shows another card"}</span>`}</button>`).join("")}</div>` : "")
+        <span>${esc(photo)} · ${esc(posWords(k.pos))} · ${todoReason(k)}</span>`}</button>`).join("")}</div>` : "")
     // each change's own note says why it's marked: the batch read again, or its cards per pocket changed (or both)
     + (rechecks.length ? `<h3 class="later">Your earlier changes</h3><div class="ptodo">${rechecks.map(([t, c]) => `<div class="precheck"><b>${esc(t)}</b>
         <p>${esc(c.review)}</p>
@@ -1538,7 +1548,7 @@ function renderGbar() {
   const two = GED.pages.length === 2, turned = !!GED.turn;
   $("gread").textContent = turned ? "Save and read this photo again" : "Save and read these cards again";
   $("greadhint").textContent = turned ? "Processes the photo again, then each card: about 2 minutes."
-    + (GED.touched || GED.hand ? "" : " Leave the grid as it is to find the pockets again.") : "Processes each card in the grid: about 10 seconds a card.";
+    + (GED.touched || GED.hand ? "" : " Leave the grid as it is and processing finds the pockets again.") : "Processes each card in the grid: about 10 seconds a card.";
   $("gsave").hidden = turned; $("gacts").classList.toggle("one", turned);   // a turned photo has to be read again
   $("gpages").querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.pages === GED.pages.length));
   const sel = (p, k) => `<select data-page="${p}" data-k="${k}">${[1, 2, 3].map((n) => `<option${GED.pages[p][k] === n ? " selected" : ""}>${n}</option>`).join("")}</select>`;
