@@ -104,7 +104,7 @@ function renderAssembledTab() {
   const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
     .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
   $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
-      + l.map((d) => deckRow(d, `<button class="takeapart" data-release="${d.id}" title="Deconstruct frees this deck's cards for other decks.">Deconstruct</button>`)).join("")).join("")
+      + `<div class="tiles">${l.map(deckTile).join("")}</div>`).join("")
     : `<div class="empty">No decks constructed yet. When you build a deck for real, open it and press “Construct”.
         The deck's cards are then set aside, and other decks are checked without them.</div>`;
   $("more").hidden = true;
@@ -182,6 +182,30 @@ function missingCards(d) {
 function statusBadge(d, own = false) {
   if (isAssembled(d)) return (own ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
+}
+
+// The Constructed tab's tile: a stack of cards (the identity on top of the deck's two cards with most copies, ties
+// by title), then the deck's name, identity and status. An image that doesn't load leaves its card-shaped place.
+function stackOf(d) {
+  return [...d.cards].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2).map(([t]) => t).reverse()
+    .concat([d.identity]);   // bottom to top
+}
+function deckTile(d) {
+  const card = (t, i) => `<span class="scard s${i}">${CARDS[t] ? `<img src="${IMG(CARDS[t])}" alt="" loading="lazy">` : ""}</span>`;
+  const cards = stackOf(d);
+  return `
+    <div class="deck tile" tabindex="0" data-id="${d.id}" data-f="${esc(factionOf(d))}">
+      <div class="stack">${cards.map((t, i) => card(t, cards.length - 1 - i)).join("")}</div>
+      <div class="tinfo">
+        <div class="name">${esc(d.name)}${d.tourney ? '<span class="badge">tournament</span>' : ""}</div>
+        <div class="meta">${esc(d.identity)}</div>
+        <div class="tstat">${statusBadge(d, true)}<button class="takeapart" data-release="${d.id}"
+          title="Deconstruct frees this deck's cards for other decks.">Deconstruct</button></div>
+      </div>
+    </div>`;
+}
+function noImage(e) {   // a card image that didn't load: its place stays, with no broken-image icon
+  if (e.target.tagName === "IMG" && e.target.closest(".scard")) e.target.remove();
 }
 
 function deckRow(d, extra = "") {
@@ -471,6 +495,10 @@ $("list").addEventListener("click", (e) => {   // All decks and Constructed
   if (rel) { setAssembled(+rel.dataset.release, false); return; }
   const el = e.target.closest(".deck"); if (el) openDeck(+el.dataset.id);
 });
+$("list").addEventListener("keydown", (e) => {   // a tile, as a click
+  if (e.key === "Enter" && e.target.classList.contains("tile")) openDeck(+e.target.dataset.id);
+});
+$("list").addEventListener("error", noImage, true);   // error events don't bubble: caught on the way down
 $("shade").addEventListener("click", closeDeck);
 recompute(); renderAssembled(); syncAssembled();
 api("api/unchecked").then(showUnchecked).catch(() => {});   // cards not counted yet: nothing shown if it fails

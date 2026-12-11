@@ -1,7 +1,7 @@
 """The Pull list's route (pull.py): one place in the binders to take each copy from, fewest binders then fewest pages;
 saved when a deck is constructed, those pockets kept from other decks' routes until the binder is photographed again
 or the deck deconstructed; and the API."""
-import contextlib, io, json, shutil, subprocess, tempfile, unittest
+import contextlib, io, json, re, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -367,6 +367,62 @@ answers[0]({ ...empty, elsewhere: [["Old", 1]] });
 await new Promise((r) => setTimeout(r));
 console.log(JSON.stringify(pulls.get(1).elsewhere));""")
         self.assertEqual(json.loads(out), [["New", 1]])
+
+
+
+@unittest.skipUnless(shutil.which("node"), "node isn't installed")
+class ConstructedTilesTest(unittest.TestCase):
+    """The Constructed tab's tiles (decks.js deckTile), run in node, and their grid (decks.css)."""
+
+    def run_page(self, script):
+        src = (support.CAT / "site" / "decks.js").read_text()
+        harness = """
+const src = %s;
+const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const esc = (s) => String(s), IMG = (c) => `img/${c.code}.jpg`, factionOf = () => "jinteki", isAssembled = () => true;
+const nCopies = (n) => `${n} copies`;
+const CARDS = { "Ident": { code: "01" }, "Bee": { code: "02" }, "Sea": { code: "03" }, "Ay": { code: "04" } };
+eval(grab(/function stackOf\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function deckTile\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function noImage\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function statusBadge\\([\\s\\S]+?\\n}\\n/));
+%s
+""" % (json.dumps(src), script)
+        r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_the_identity_on_top_of_the_two_cards_with_most_copies(self):
+        out = self.run_page("""
+const d = { id: 7, name: "Deck", identity: "Ident", short: 0, cards: [["Ay", 2], ["Sea", 3], ["Bee", 3], ["Dee", 1]] };
+console.log(JSON.stringify(stackOf(d)));
+console.log(JSON.stringify([...deckTile(d).matchAll(/class="scard (s[0-9])">(<img src="([^"]+)")?/g)].map((m) => [m[1], m[3] || ""])));
+console.log(JSON.stringify(stackOf({ identity: "Ident", cards: [["Dee", 1]] })));
+console.log(deckTile({ id: 8, name: "Short", identity: "Ident", short: 0, cards: [["Dee", 1]] }));""").splitlines()
+        self.assertEqual(json.loads(out[0]), ["Sea", "Bee", "Ident"])  # bottom to top: ties by title
+        self.assertEqual(json.loads(out[1]), [["s2", "img/03.jpg"], ["s1", "img/02.jpg"], ["s0", "img/01.jpg"]])
+        self.assertEqual(json.loads(out[2]), ["Dee", "Ident"])
+        tile = "\n".join(out[3:])
+        self.assertIn('<span class="scard s1"></span>', tile)  # a card the data doesn't have: its place, no image
+        self.assertIn('tabindex="0"', tile)
+        self.assertNotIn("constructed", tile.replace("constructed deck", ""))  # no pill on this tab
+
+    def test_an_image_that_doesnt_load_leaves_its_place(self):
+        out = self.run_page("""
+let gone = 0;
+const img = { tagName: "IMG", closest: (sel) => sel === ".scard" ? {} : null, remove: () => { gone++; } };
+noImage({ target: img });
+noImage({ target: { tagName: "IMG", closest: () => null, remove: () => { gone += 10; } } });  // not a tile's
+console.log(gone);""")
+        self.assertEqual(out.strip(), "1")
+
+    def test_three_columns_then_two_then_one(self):
+        css = (support.CAT / "site" / "decks.css").read_text()
+        cols = {None: re.search(r"^\.tiles \{[^}]*grid-template-columns: repeat\((\d)", css, re.M)[1]}
+        for width, n in re.findall(r"@media \(max-width: (\d+)px\) \{ \.tiles \{ grid-template-columns: "
+                                   r"(?:repeat\((\d), minmax|minmax)", css):
+            cols[int(width)] = n or "1"
+        self.assertEqual(cols, {None: "3", 1099: "2", 719: "1"})
 
 
 if __name__ == "__main__":
