@@ -290,9 +290,9 @@ def set_assembled(body):
 
 
 def set_out_of_binders(body):
-    """{"deck_id": deck, "on": bool}: an assembled deck's cards are out of the binders (on: they count as unseen
-    copies, on top of the photos', until it's taken apart), or back in them. A deck that isn't assembled is refused
-    (Conflict). Returns whether anything changed."""
+    """{"deck_id": deck, "on": bool}: an assembled deck's cards are out of the binders since now (on: they count as
+    unseen copies, less those the photos from before still show, until it's taken apart: pool.deck_parts), or back in
+    them. A deck that isn't assembled is refused (Conflict). Returns whether anything changed."""
     i, on = body.get("deck_id"), body.get("on")
     if not (isinstance(i, int) and not isinstance(i, bool) and isinstance(on, bool)):
         raise ValueError('send {"deck_id": deck, "on": true or false}')
@@ -302,7 +302,8 @@ def set_out_of_binders(body):
             raise Conflict(f"deck {i} isn't assembled: mark it as assembled first")
         if bool(row[0]) == on:
             return False
-        con.execute("UPDATE assembled SET out_of_binders = ? WHERE deck_id = ?", (int(on), i))
+        con.execute("UPDATE assembled SET out_of_binders = ?, out_at = ? WHERE deck_id = ?",
+                    (int(on), db.now() if on else None, i))
         db.log(con, "out-of-binders", deck=i, on=on)
     return True
 
