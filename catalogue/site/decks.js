@@ -75,7 +75,7 @@ function reloadDecks() {
   });
 }
 let avail = {}, usedBy = {};
-const deckCards = (d) => [[d.identity, 1], ...d.cards];
+const deckCards = (d) => d.identity ? [[d.identity, 1], ...d.cards] : d.cards;   // a stub may not know its identity
 const isAssembled = (d) => assembled.includes(d.id);
 function availFor(d, t) { // copies of t this deck can use: what's free, plus its own reservation if assembled
   let a = avail[t] ?? 0;
@@ -101,7 +101,7 @@ function renderAssembled() {   // the tab's count, and Most wanted's choice (the
 function renderAssembledTab() {
   const ds = assembled.map((id) => DECK_BY_ID.get(id));
   $("count").textContent = `${ds.length} constructed deck${ds.length === 1 ? "" : "s"}`;
-  const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => d.side === s)
+  const groups = [["runner", "Runner"], ["corp", "Corp"]].map(([s, name]) => [name, ds.filter((d) => (d.side === "runner") === (s === "runner"))
     .sort((a, b) => a.name.localeCompare(b.name))]).filter(([, l]) => l.length);
   $("list").innerHTML = ds.length ? groups.map(([name, l]) => `<h3 class="lgroup">${name} (${l.length})</h3>`
       + `<div class="tiles">${l.map(deckTile).join("")}</div>`).join("")
@@ -422,7 +422,7 @@ function pullOf(d) {
 function pullTab(d) {
   const r = pullOf(d);
   if (r.asked) return '<p class="pwait">Working out the Pull list…</p>';
-  if (r.error) return `<div class="missing">${esc(r.error)}</div>`;
+  if (r.error) { pulls.delete(d.id); return `<div class="missing">${esc(r.error)}</div>`; }   // shown once: asked again next time
   const copies = (xs) => xs.reduce((n, [, q]) => n + q, 0);
   const group = (h, xs, lines) => xs.length ? `<div class="group"><h3>${esc(h)} (${copies(xs)})</h3>${lines}</div>` : "";
   const missing = r.missing.map((m) => [m.title, m.copies, m]);
@@ -446,7 +446,7 @@ function openDeck(id, tab = "cards") {
     <header>
       <button class="close" id="close" title="Close (Esc)">×</button>
       <h2>${esc(d.name)}</h2>
-      <div class="meta">${esc(d.identity)} · ${d.date} · ${esc(d.user)} · ♥ ${d.favs} ▲ ${d.votes}</div>
+      <div class="meta">${d.stub ? esc(d.identity) : `${esc(d.identity)} · ${d.date} · ${esc(d.user)} · ♥ ${d.favs} ▲ ${d.votes}`}</div>
       <div class="stats">
         <span><b>${total}</b> cards (min ${idc.minimum_deck_size ?? "?"})</span>
         <span><b>${influenceUsed(d)}</b> / ${idc.influence_limit ?? "?"} influence</span>
@@ -455,9 +455,9 @@ function openDeck(id, tab = "cards") {
         <span><button class="asmbtn${isAssembled(d) ? " on" : ""}" id="asmbtn">${isAssembled(d) ? "Deconstruct" : "Construct"}</button>${isAssembled(d) ? `<button
           type="button" class="tip" popovertarget="tip_built" aria-label="About constructed decks">?</button></span>
         <div popover id="tip_built" class="tipbox">A constructed deck's cards keep counting while they're out of your binders.</div>` : "</span>"}
-        <a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>
+        ${d.uuid ? `<a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>` : ""}
       </div>
-      ${availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
+      ${d.identity && availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
       <div class="tabs" id="tabs">
         <button data-tab="cards" class="${tab === "cards" ? "on" : ""}">Cards</button>
         <button data-tab="pull" class="${tab === "pull" ? "on" : ""}">Pull list</button>

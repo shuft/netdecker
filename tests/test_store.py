@@ -148,7 +148,15 @@ class SchemaTest(unittest.TestCase):
         old.executescript(schema7 + "INSERT INTO meta VALUES ('schema_version', '7');"
                           "INSERT INTO assembled VALUES (101, '2026-01-01T10:00:00');"
                           "INSERT INTO batches (slug, name, imported_at) VALUES ('b1', 'B1', '2026-03-01T10:00:00'), "
-                          "('b2', 'B2', '2026-03-02T10:00:00'), ('b3', 'B3', NULL), ('b4', 'B4', '2026-03-04T10:00:00');"
+                          "('b2', 'B2', '2026-03-02T10:00:00'), ('b3', 'B3', NULL), ('b4', 'B4', '2026-03-04T10:00:00'), "
+                          "('b5', 'B5', '2026-03-05T10:00:00'), ('b6', 'B6', '2026-03-06T10:00:00');"
+                          # b5: a batch of that slug read, deleted, and this one read since; b6: read, then deleted
+                          "INSERT INTO changes (at, action, detail) VALUES "
+                          "('2026-01-02T10:00:00', 'import-batch', '{\"batch\": \"b5\", \"before\": []}'), "
+                          "('2026-01-03T10:00:00', 'delete-batch', '{\"batch\": \"b5\"}'), "
+                          "('2026-01-04T10:00:00', 'import-batch', '{\"batch\": \"b5\", \"before\": []}'), "
+                          "('2026-01-05T10:00:00', 'import-batch', '{\"batch\": \"b6\", \"before\": []}'), "
+                          "('2026-01-06T10:00:00', 'delete-batch', '{\"batch\": \"b6\"}');"
                           # b1: read on 1 February, then again; b2: its earliest import in the log read something
                           # already (a log trimmed before it); b4: no import in the log; b3: never read
                           "INSERT INTO changes (at, action, detail) VALUES "
@@ -163,12 +171,13 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(db.schema_version(con), 8)
         self.assertEqual(db.rows(con, "SELECT slug, photos_at FROM batches ORDER BY slug"), [
             {"slug": "b1", "photos_at": "2026-02-01T10:00:00"}, {"slug": "b2", "photos_at": "2026-02-05T10:00:00"},
-            {"slug": "b3", "photos_at": None}, {"slug": "b4", "photos_at": ""}])  # b4: older than any deck
+            {"slug": "b3", "photos_at": None}, {"slug": "b4", "photos_at": ""},  # b4: older than any deck
+            {"slug": "b5", "photos_at": "2026-01-04T10:00:00"}, {"slug": "b6", "photos_at": ""}])
         self.assertEqual(db.rows(con, "SELECT * FROM assembled"),  # constructed then: counts from then (pool.py), and
                          [{"deck_id": 101, "assembled_at": "2026-01-01T10:00:00", "name": "", "routed": 0}])  # to save
         self.assertEqual(db.rows(con, "SELECT * FROM assembled_route"), [])
         db._ready.discard(str(path.resolve()))  # as a new process would: nothing left to do
-        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 3)
+        self.assertEqual(len(db.rows(db.connect(path), "SELECT * FROM batches WHERE photos_at IS NOT NULL")), 5)
         fresh = fresh_db()  # a new database has it from the start
         self.assertIn("photos_at", {r["name"] for r in fresh.execute("PRAGMA table_info(batches)")})
 

@@ -293,15 +293,19 @@ def upgrade(con, path=None):
 
 
 def photos_read_at(con):
-    """Schema 8: batches.photos_at for a batch imported before it was kept: its earliest import in the change log,
-    else '' (read before any deck was constructed, as far as anyone can tell)."""
+    """Schema 8: batches.photos_at for a batch imported before it was kept: its earliest import in the change log since
+    the last batch of that slug was deleted, else '' (read before any deck was constructed, as far as anyone can
+    tell)."""
     todo = con.execute("SELECT slug, imported_at FROM batches WHERE photos_at IS NULL AND imported_at IS NOT NULL").fetchall()
     if not todo:
         return
     first = {}
-    for r in con.execute("SELECT at, detail FROM changes WHERE action = 'import-batch' ORDER BY id"):
-        b = json.loads(r[1]).get("batch")
-        if b not in first or r[0] < first[b]:
+    for r in con.execute("SELECT at, action, detail FROM changes WHERE action IN ('import-batch', 'delete-batch') "
+                         "ORDER BY id"):
+        b = json.loads(r[2]).get("batch")
+        if r[1] == "delete-batch":
+            first.pop(b, None)  # a batch of that slug read before it was deleted: not this one
+        elif b not in first or r[0] < first[b]:
             first[b] = r[0]
     con.executemany("UPDATE batches SET photos_at = ? WHERE slug = ? AND photos_at IS NULL",
                     [(first.get(r[0], ""), r[0]) for r in todo])

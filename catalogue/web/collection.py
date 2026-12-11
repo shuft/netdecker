@@ -254,19 +254,21 @@ def assembled():
     shows it by (identical lists are merged under the best scored one, which a newer list can take over)."""
     with reading() as con:
         ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
-    return {"assembled": [decks.kept_id(i) or i for i in ids]}
+    return {"assembled": list(dict.fromkeys(decks.kept_id(i) or i for i in ids))}  # one id per deck
 
 
 def save_routes():
     """Save the copies and route of constructed decks that have none (pull.save_routes): decks constructed before they
-    were saved, on first use. Logged, so the deck data is built again."""
+    were saved, on first use; a deck stored under two ids of the same list becomes one (the earliest constructed). Done
+    here, not when the database is upgraded, as it needs the decklists. Logged, so the deck data is built again."""
     with reading() as con:
         todo = pull.unrouted(con)
     if todo:
         with writing() as con:
+            gone = pull.merge_duplicates(con)
             done = pull.save_routes(con)
-            if done:
-                db.log(con, "assembled-cards", decks=done)
+            if done or gone:
+                db.log(con, "assembled-cards", decks=done, **({"merged": gone} if gone else {}))
 
 
 def set_assembled(body):
@@ -291,16 +293,16 @@ def set_assembled(body):
                 db.log(con, "assembled-import", added=add)
         else:
             i, on = int(body["id"]), bool(body["on"])
-            mine = pull.stored_id(con, i)
+            mine = pull.stored_ids(con, i)
             if on:
-                if mine is None:
+                if not mine:
                     con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", (i, db.now()))
                     pull.save_routes(con)
                     changed = True
                     db.log(con, "assemble", deck=i)
-            elif mine is not None:
+            elif mine:  # every id it's stored under
                 for table in ("assembled_route", "assembled_cards", "assembled"):
-                    con.execute(f"DELETE FROM {table} WHERE deck_id = ?", (mine,))
+                    con.executemany(f"DELETE FROM {table} WHERE deck_id = ?", [(x,) for x in mine])
                 changed = True
                 db.log(con, "release", deck=i)
     return changed

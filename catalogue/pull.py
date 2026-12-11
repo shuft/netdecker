@@ -19,7 +19,8 @@ batches read by then and the pockets earlier decks' routes left.
 
 pull_list(con, deck_id)  the Pull list: the route by binder and page, the cards not in your binders, and those missing
 save_routes(con)         save the copies and route of every constructed deck that has none (when one is constructed)
-stored_id(con, deck_id)  the id a deck is constructed under (identical lists are merged under one id)
+stored_id(con, deck_id)  the id a deck is constructed under (identical lists are merged under one id); stored_ids:
+                         all of them, which merge_duplicates brings down to one
 """
 from collections import defaultdict
 
@@ -102,14 +103,38 @@ def without_identity(cards):
     return {t: q for t, q in cards.items() if lat.get(t, {}).get("type_code") != "identity"}
 
 
-def stored_id(con, deck_id):
-    """The id deck_id is constructed under (the assembled table's): itself, or another id of the same list, identical
-    lists being merged under the best scored one; None when it isn't constructed."""
-    ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled")]
-    if deck_id in ids:
-        return deck_id
+def stored_ids(con, deck_id):
+    """The ids deck_id is constructed under (the assembled table's), earliest constructed first: itself, or other ids of
+    the same list, identical lists being merged under the best scored one; [] when it isn't constructed."""
+    ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
     k = decks.kept_id(deck_id)
-    return next((i for i in ids if k is not None and decks.kept_id(i) == k), None)
+    return [i for i in ids if i == deck_id or k is not None and decks.kept_id(i) == k]
+
+
+def stored_id(con, deck_id):
+    """The id deck_id is constructed under (stored_ids: the earliest), or None when it isn't constructed."""
+    return next(iter(stored_ids(con, deck_id)), None)
+
+
+def duplicates(con):
+    """[[ids]]: decks constructed under more than one id of the same list (rows from before identical lists were
+    matched), each earliest constructed first."""
+    groups = defaultdict(list)
+    for (i,) in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id"):
+        k = decks.kept_id(i)
+        if k is not None:
+            groups[k].append(i)
+    return [ids for ids in groups.values() if len(ids) > 1]
+
+
+def merge_duplicates(con):
+    """One row per constructed deck: of a list stored under more than one id, the earliest constructed is kept, with
+    its copies and route; the rest are deleted (inside the caller's transaction). Returns the ids deleted."""
+    gone = [i for ids in duplicates(con) for i in ids[1:]]
+    for i in gone:
+        for table in ("assembled_route", "assembled_cards", "assembled"):
+            con.execute(f"DELETE FROM {table} WHERE deck_id = ?", (i,))
+    return gone
 
 
 def reserved(con):
@@ -131,9 +156,11 @@ def save_routes(con):
     constructed (inside the caller's transaction). Run when a deck is constructed, and on first use for decks
     constructed before they were saved. A deck the decklists don't have is left until they do. Returns the decks done.
       cards  the copies it took (assembled_cards): of each card, what you had free when it was constructed: the copies
-             owned without it, less those in batches read after it (they can't have held its cards), less the earlier
-             constructed decks' reservations. A card missing then stays missing (pool.py counts these)
-      route  from the batches read by the time it was constructed and the pockets earlier decks' routes left"""
+             owned with only the decks constructed before it, less those in batches read after it (they can't have
+             held its cards), less the earlier constructed decks' reservations. A card missing then stays missing
+      route  where they came from, the identity included: from the batches read by the time it was constructed and
+             the pockets earlier decks' routes left. pool.py counts the copies taken from the pockets"""
+    merge_duplicates(con)
     rows = con.execute("SELECT deck_id, assembled_at FROM assembled WHERE routed = 0 ORDER BY assembled_at, deck_id"
                        ).fetchall()
     found = decks.deck_cards([i for i, _ in rows]) if rows else {}
@@ -142,8 +169,9 @@ def save_routes(con):
         if i not in found:
             continue
         name, cards = found[i]
-        coll = pool.collection(con)
-        owned = {t: r["copies"] for t, r in pool.card_pool(con, coll).items()}
+        coll, built = pool.collection(con), pool.constructed(con)
+        before = [r for r in built if (r[3], r[0]) < (at, i)]  # not the decks constructed after it
+        owned = {t: r["copies"] for t, r in pool.card_pool(con, coll, before).items()}
         read = {r[0]: r[1] or "" for r in con.execute("SELECT slug, photos_at FROM batches")}
         for t in cards:
             later = sum(n for b, n in coll[t]["by_batch"].items() if read.get(b, "") > at) if t in coll else 0
@@ -155,16 +183,17 @@ def save_routes(con):
                         [(i, t, n) for t, n in sorted(took.items()) if n > 0])
         con.execute("DELETE FROM assembled_route WHERE deck_id = ?", (i,))
         con.executemany("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) VALUES (?, ?, ?, ?, ?, ?)",
-                        [(i, *r) for r in plan(without_identity(took), pockets(con, i, at), page_numbers(con))])
+                        [(i, *r) for r in plan(took, pockets(con, i, at), page_numbers(con))])
         con.execute("UPDATE assembled SET routed = 1, name = ? WHERE deck_id = ?", (name, i))
         done.append(i)
     return done
 
 
 def unrouted(con):
-    """Whether a constructed deck the decklists have has no cards and route saved yet (save_routes has work to do)."""
+    """Whether save_routes has work to do: a constructed deck the decklists have with no cards and route saved yet, or
+    one stored twice (duplicates)."""
     ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled WHERE routed = 0")]
-    return bool(ids and decks.deck_cards(ids))
+    return bool(ids and decks.deck_cards(ids)) or bool(duplicates(con))
 
 
 def pull_list(con, deck_id):
@@ -183,8 +212,12 @@ def pull_list(con, deck_id):
     batch, or that shows another card now, left out), and the copies it took from outside the binders; then any it
     still lacks, from the pockets no constructed deck took (in any binder, one photographed since included), then
     from free copies outside the binders. Any id of identical lists merged finds the deck. Run save_routes first.
-    LookupError for a deck the decklists don't have."""
+    A constructed deck the decklists no longer have: its cards are the copies it took. LookupError for a deck the
+    decklists don't have that isn't constructed."""
     found = decks.deck_cards([deck_id]).get(deck_id)
+    if found is None and con.execute("SELECT 1 FROM assembled WHERE deck_id = ?", (deck_id,)).fetchone():
+        found = ("", {r[0]: r[1] for r in con.execute(  # constructed, gone from the decklists: the copies it took
+            "SELECT title, copies FROM assembled_cards WHERE deck_id = ?", (deck_id,))})
     if found is None:
         raise LookupError(f"no deck {deck_id} in the decklists")
     need = without_identity(found[1])

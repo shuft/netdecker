@@ -57,6 +57,7 @@ class ConstructedTest(unittest.TestCase):
         with self.con:
             self.con.execute("INSERT INTO batches (slug, name, imported_at, photos_at) VALUES (?, ?, ?, ?)",
                              (slug, slug.title(), at, at))
+            self.con.execute("INSERT INTO batch_photos (batch, photo) VALUES (?, 'P1')", (slug,))
             for n, t in enumerate(t for t, k in cards.items() for _ in range(k)):
                 self.con.execute("INSERT INTO pockets (batch, photo, pos, read_state, title) "
                                  "VALUES (?, 'P1', ?, 'voted', ?)", (slug, f"r1c{n + 1}", t))
@@ -154,6 +155,27 @@ class ConstructedTest(unittest.TestCase):
         self.assertEqual(self.took(201)["Hedge Fund"], min(3, before["Hedge Fund"]))
         self.assertEqual((self.deck_parts(), self.owned()), ({}, before))  # the set and the copies still count them
 
+    def test_a_copy_removed_always_lowers_the_count(self):
+        """Three Hedge Fund in the old photos, all three in the deck, then one lost."""
+        self.construct()
+        with self.con:
+            collection.write_singles(self.con, {"Hedge Fund": -1})
+        self.assertEqual(self.owned()["Hedge Fund"], 2)
+        self.again({})  # photographed again without the deck's cards
+        self.assertEqual(self.owned()["Hedge Fund"], 2)
+        with self.con, self.assertRaisesRegex(ValueError, "fewer than 0"):  # never more removed than owned
+            collection.write_singles(self.con, {"Hedge Fund": -4})
+
+    def test_a_set_checked_lower_lowers_the_count(self):
+        with self.con:
+            self.con.execute("DELETE FROM batches")
+            collection.write_products(self.con, {"packs": {"core": 1}, "prebuilts": {}})
+        self.construct()  # its Hedge Fund from the set
+        before = self.owned()["Hedge Fund"]
+        with self.con:
+            collection.write_checks(self.con, {"core": {"Hedge Fund": [before - 1]}})
+        self.assertEqual(self.owned()["Hedge Fund"], before - 1)
+
     def test_a_batch_read_between_two_decks_is_old_for_the_later_deck_only(self):
         with self.con:
             self.con.execute("DELETE FROM batches")
@@ -161,6 +183,8 @@ class ConstructedTest(unittest.TestCase):
                 self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (?, ?, 1)", (i, at))
                 self.con.executemany("INSERT INTO assembled_cards (deck_id, title, copies) VALUES (?, ?, ?)",
                                      [(i, t, q) for t, q in cards.items()])
+                self.con.executemany("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) "
+                                     "VALUES (?, 'gone', 'P1', ?, ?, ?)", [(i, t, t, q) for t, q in cards.items()])
         self.photos("mid", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Enigma": 3}, "2026-01-02T10:00:00")
         self.assertEqual(self.deck_parts(), {"Jinteki: Personal Evolution": [("deck", 201, 1)],
                                              "Hedge Fund": [("deck", 201, 3)], "Ice Wall": [("deck", 201, 3)]})

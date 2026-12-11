@@ -16,7 +16,8 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                                           short of (default 3: the most-wanted view looks one card further than the
                                           deck filters), and every assembled deck however short (one more than
                                           max_missing short has "far": the Constructed tab's only), best score
-                                          first
+                                          first; then a constructed deck the decklists no longer have, from what was
+                                          saved with it ("stub": its name, and the copies it took)
                                    BINDERS  each batch's name by its slug: the binders as the page names them
                            cards   CARDS as a dict (fetch_images.py wants its codes); binders: BINDERS as a dict
                            sides   {side: [buildable, near-miss]}, far decks left out; scanned: decklists read
@@ -231,6 +232,23 @@ def build(con, max_missing=3):
                                b',"far":true' if far else b"", b',"missing":%d,"cards":[' % missing,
                                b",".join([pair_json[i] for i in lst if i != ip]), b"],", ix.tail[g])))
         used.update(map(titles.__getitem__, lst))
+
+    # a constructed deck the decklists no longer have: still counted, so still listed, from what was saved with it (its
+    # name, and the copies it took); the Constructed tab's only
+    took = defaultdict(dict)
+    for i, t, q in con.execute("SELECT deck_id, title, copies FROM assembled_cards"):
+        took[i][t] = q
+    for i, name in con.execute("SELECT deck_id, name FROM assembled ORDER BY assembled_at, deck_id").fetchall():
+        if i in ix.group_of:
+            continue
+        got = {t: q for t, q in took[i].items() if t in rep}
+        ident = next((t for t in sorted(got) if rep[t]["type_code"] == "identity"), "")
+        side = next((rep[t]["side_code"] for t in [ident, *sorted(got)] if t), "")
+        decks.append(enc({"id": i, "uuid": "", "name": name or str(i), "user": "", "date": "", "score": 0, "favs": 0,
+                          "votes": 0, "tourney": False, "identity": ident, "side": side, "far": True, "stub": True,
+                          "missing": 0, "cards": [[t, q] for t, q in sorted(got.items()) if t != ident], "dupes": 0,
+                          "desc": ""}))
+        used.update(got)
 
     binders = {t: r["binders"] for t, r in coll.items()}
 

@@ -285,6 +285,58 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(self.construct(203, on=False))
         self.assertEqual(collection.assembled(), {"assembled": []})
 
+    def test_a_deck_stored_under_two_ids_becomes_one(self):
+        """201 and 203 constructed when they were different lists' ids; 203 now has 201's list."""
+        self.binder("blue", [["Hedge Fund", "Hedge Fund", "Ice Wall"]])
+        with self.con:
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (203, '2026-01-02T10:00:00'), "
+                             "(201, '2026-01-01T10:00:00')")
+        same = decklist(203, "Same deck", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Ice Wall": 1})
+        same["favorites_count"] = 50
+        (self.folder / "decklists" / "2020-01-02.json").write_text(json.dumps({"data": [same]}))
+        self.assertEqual(collection.assembled(), {"assembled": [203]})  # once
+        self.assertEqual(pull.duplicates(self.con), [[201, 203]])
+        self.pull(203)  # first use: the earliest kept, with its copies and route
+        self.assertEqual([tuple(r) for r in self.con.execute("SELECT deck_id, assembled_at FROM assembled")],
+                         [(201, "2026-01-01T10:00:00")])
+        self.assertEqual(self.places(203), {"Blue": {1: [["Hedge Fund", 2], ["Ice Wall", 1]]}})
+        with self.con:  # stored twice again (as a database from before could be): Deconstruct takes both
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (203, '2026-01-02T10:00:00', 1)")
+        self.assertTrue(self.construct(203, on=False))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM assembled").fetchone()[0], 0)
+
+    def test_a_constructed_deck_gone_from_the_decklists(self):
+        self.binder("blue", [["Jinteki: Personal Evolution", "Hedge Fund", "Hedge Fund", "Ice Wall"]])
+        self.construct(201)
+        (self.folder / "decklists" / "2020-01-01.json").write_text(json.dumps({"data": [
+            decklist(202, "Other deck", {"Jinteki: Personal Evolution": 1, "Hedge Fund": 2, "Enigma": 1})]}))
+        self.assertEqual(collection.assembled(), {"assembled": [201]})
+        js = decks.build(self.con, 99)["js"].decode()
+        stub = {d["id"]: d for d in json.loads(js[js.index("window.DECKS = ") + 15:js.index(";\nwindow.BINDERS = ")])}[201]
+        self.assertEqual((stub["name"], stub["identity"], stub["side"], stub["cards"], stub["far"], stub["stub"]),
+                         ("Built deck", "Jinteki: Personal Evolution", "corp", [["Hedge Fund", 2], ["Ice Wall", 1]],
+                          True, True))
+        self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 2], ["Ice Wall", 1]]}})  # its saved route
+        self.assertTrue(self.construct(201, on=False))
+        self.assertEqual(collection.assembled(), {"assembled": []})
+        with self.assertRaises(collection.NotFound):
+            self.pull(201)
+
+    def test_a_deck_saved_late_counts_without_the_decks_after_it(self):
+        """201, constructed first, saved after 202, whose copies (photographed since) count now."""
+        self.binder("blue", [["Hedge Fund", "Ice Wall"]])
+        with self.con:
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (201, '2026-01-01T10:00:00')")
+            self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (202, '2026-01-02T10:00:00', 1)")
+            self.con.execute("INSERT INTO assembled_cards (deck_id, title, copies) VALUES (202, 'Hedge Fund', 3)")
+            self.con.execute("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) "
+                             "VALUES (202, 'gone', 'P1', 'r1c1', 'Hedge Fund', 3)")
+        owned = {r["title"]: r["copies"] for r in collection.owned_cards()["owned"]}
+        self.assertEqual(owned["Hedge Fund"], 3)  # blue's one, then two more of 202's (blue still shows one)
+        self.pull(201)
+        took = {r[0]: r[1] for r in self.con.execute("SELECT title, copies FROM assembled_cards WHERE deck_id = 201")}
+        self.assertEqual(took, {"Hedge Fund": 1, "Ice Wall": 1})  # blue's one, not 202's
+
     def test_counting_never_reads_the_decklists(self):
         self.binder("blue", [["Hedge Fund", "Hedge Fund", "Ice Wall"]])
         self.construct(201)
@@ -356,6 +408,17 @@ const empty = { binders: [], elsewhere: [], missing: [] };
     def test_working_out_while_on_its_way(self):
         out = self.run_page('console.log(pullTab({ id: 1, cards: [] }));')
         self.assertIn("Working out the Pull list…", out)
+
+    def test_a_failed_answer_is_asked_again(self):
+        out = self.run_page("""
+pullOf({ id: 1 });
+answers[0]({ error: "The server answered 500." });
+await new Promise((r) => setTimeout(r));
+console.log(pullTab({ id: 1, cards: [] }));   // shown once
+pullOf({ id: 1 });                           // opened again: asked again
+console.log(answers.length);""")
+        self.assertIn("The server answered 500.", out)
+        self.assertEqual(out.strip().splitlines()[-1], "2")
 
     def test_an_old_answer_is_dropped(self):
         out = self.run_page("""
