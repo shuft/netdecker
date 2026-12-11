@@ -1124,7 +1124,7 @@ function guess(k) {   // a pocket to check: the card read on its own, else what 
 function printingOf(title, code) { return ((PH.printings || {})[title] || []).find((x) => x.code === code); }
 const cropTitle = (k) => ((k.reads || []).find((r) => r.run === "crop" && r.title) || {}).title || "";
 function flagWords(f, k) {
-  if (f === SETTLED) return "Whole photo results disagreed. Recognised from the close-up.";
+  if (f === SETTLED) return "Recognised from the close-up.";
   if (f.startsWith("close-up read: ")) return `The close-up recognised ${(k && cropTitle(k)) || f.slice(15)}. Check which is right.`;
   if (f === "the photo shows an empty sleeve here") return "The photo shows an empty sleeve, but a card was recognised.";
   if (f.startsWith("accepted, but")) return "Recognised, but not placed on the photo.";
@@ -1286,7 +1286,7 @@ function renderPanel() {
   if (!k) { if (pTodo) return renderTodo(); $("ppanel").hidden = true; return; }
   pTodo = false; PF = null; $("ppanel").classList.remove("todo");
   const flag = k.flag && k.flag !== SETTLED;
-  const state = k.state === "review" ? ["review", "Whole photo results disagreed, so not counted yet. Check the name, then press Confirm."]
+  const state = k.state === "review" ? ["review", "Unsure which card this is, so not counted yet. Check the name, then press Confirm."]
     : pickSet(k) ? ["flag", "Counted. Set not recognised: pick it below."]
     : k.state === "fixed" ? ["fixed", k.title ? "Manually changed. Counted as shown." : "Manually changed: no card here."]
     : k.state === "empty" ? ["empty", "An empty sleeve. If there's a card here, type its name and press Save."]
