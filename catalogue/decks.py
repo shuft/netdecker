@@ -11,8 +11,7 @@ build(con, max_missing)  what decks.html shows, from the cards you own now (pool
                                    CARDS  title-keyed info for every card the page can show, as printed in a
                                           set you have (manually added, or shown by the photos), else its latest
                                           printing: owned copies, binder locations (copies not in them are in a
-                                          manually added set, or manually added), the binder pages it's on
-                                          ([batch, page, copies]: pool.pages), text, image code
+                                          manually added set, or manually added), text, image code
                                    DECKS  published lists (both sides) you can build or are at most max_missing cards
                                           short of (default 3: the most-wanted view looks one card further than the
                                           deck filters), and every assembled deck however short, best score
@@ -220,7 +219,6 @@ def build(con, max_missing=3):
         used.update(map(titles.__getitem__, lst))
 
     binders = {t: r["binders"] for t, r in coll.items()}
-    on_pages = owned.pages(con)
 
     def card_entry(t):
         c = rep[t]
@@ -234,8 +232,6 @@ def build(con, max_missing=3):
             "owned": int(p["copies"]) if p else 0,
             "binders": binders.get(t, ""),
         }
-        if t in on_pages:
-            e["pages"] = [list(x) for x in on_pages[t]]
         for k in ("strength", "memory_cost", "advancement_cost", "agenda_points", "trash_cost",
                   "minimum_deck_size", "influence_limit", "base_link", "uniqueness"):
             if c.get(k) is not None:

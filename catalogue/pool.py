@@ -17,14 +17,13 @@ collection(con)  what the binders hold, per title: the copies each batch's count
 constructed(con) the decks constructed (assembled), and their cards
 deck_parts(con, coll, decks)  the copies those decks add: theirs less what the photos from before still show
 card_pool(con)   copies owned per title, as above, with where each copy comes from
-pages(con)       where the binders hold each card: batch, page and copies (the Decks page's Pull list)
 base_copies(con) copies owned per title before the singles: the photos, the manually added sets and the constructed
                  decks' cards
 owned_cards(con) card_pool per title with where its copies came from, by binder (the Cards page's All list)
 """
 from collections import defaultdict
 
-from db import COUNTED, batch_copies
+from db import batch_copies
 from nrdb import cards, latest, packs, prebuilts
 
 
@@ -62,24 +61,6 @@ def collection(con):
                   "by_batch": {b: k for b, k in sorted(by.items()) if k}, "hand": {b: k for b, k in hand[t].items() if k},
                   "check": checks.get(t, ""), "side": c["side_code"], "faction": c["faction_code"], "type": c["type_code"]}
     return out
-
-
-def pages(con):
-    """title -> [(batch, page, copies)], by batch and page: the binder pages each card is on. page: its photo's place in
-    the batch (1 for the first), in the Review screen's order (by photo name); copies: the card's counted pockets there
-    (db.COUNTED), each holding its own number of cards, else the batch's cards per pocket. Corrections are on no page:
-    left out."""
-    photos = {}
-    for b, ph in con.execute("SELECT batch, photo FROM batch_photos"):
-        photos.setdefault(b, []).append(ph)
-    page = {(b, ph): i + 1 for b, phs in photos.items() for i, ph in enumerate(sorted(phs))}
-    out = defaultdict(list)
-    for b, ph, t, n in con.execute(f"""
-            SELECT p.batch, p.photo, p.title, SUM(COALESCE(p.cards, b.pocket_cards))
-            FROM pockets p JOIN batches b ON b.slug = p.batch WHERE {COUNTED} GROUP BY p.batch, p.photo, p.title"""):
-        if (b, ph) in page:
-            out[t].append((b, page[b, ph], n))
-    return {t: sorted(x) for t, x in out.items()}
 
 
 def product_cards(con):

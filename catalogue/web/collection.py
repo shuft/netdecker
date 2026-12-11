@@ -5,7 +5,7 @@ manually added or removed (per card and set), set checks, decks constructed (ass
 import gzip, hashlib, os, subprocess, sys, threading, time
 from collections import defaultdict
 
-import db, decks, nrdb, paths, pool as owned
+import db, decks, nrdb, paths, pool as owned, pull
 from web import netrunnerdb
 from web.common import NotFound, reading, writing
 
@@ -258,7 +258,9 @@ def assembled():
 def set_assembled(body):
     """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. A
     constructed deck's cards are out of the binders: they count, less those the photos from before still show
-    (pool.deck_parts), until it's deconstructed. Returns whether the decks constructed changed (so may the copies)."""
+    (pool.deck_parts), until it's deconstructed. Constructing saves the deck's route (pull.save: where its cards were
+    taken from); deconstructing deletes it, so those pockets hold the cards again. Returns whether the decks
+    constructed changed (so may the copies)."""
     if not ("import" in body and isinstance(body["import"], list) or "id" in body and "on" in body):
         raise ValueError('send {"id": deck, "on": true or false}, or {"import": [deck ids]}')
     changed = False
@@ -268,6 +270,8 @@ def set_assembled(body):
             have = {r["deck_id"] for r in con.execute("SELECT deck_id FROM assembled")}
             add = [i for i in ids if i not in have]
             con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", [(i, db.now()) for i in add])
+            for i in add:
+                pull.save(con, i)
             if add:
                 changed = True
                 db.log(con, "assembled-import", added=add)
@@ -276,12 +280,24 @@ def set_assembled(body):
             if on:
                 if con.execute("INSERT OR IGNORE INTO assembled (deck_id, assembled_at) VALUES (?, ?)",
                                (i, db.now())).rowcount:
+                    pull.save(con, i)
                     changed = True
                     db.log(con, "assemble", deck=i)
             elif con.execute("DELETE FROM assembled WHERE deck_id = ?", (i,)).rowcount:
+                con.execute("DELETE FROM assembled_route WHERE deck_id = ?", (i,))
                 changed = True
                 db.log(con, "release", deck=i)
     return changed
+
+
+def pull_list(deck_id):
+    """The deck's Pull list: its route through the binders (pull.pull_list). NotFound for a deck the decklists don't
+    have."""
+    with reading() as con:
+        try:
+            return pull.pull_list(con, deck_id)
+        except LookupError as e:
+            raise NotFound(str(e)) from None
 
 
 def deck_data(force=False):

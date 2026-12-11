@@ -852,35 +852,14 @@ class OwnedCardsTest(unittest.TestCase):
         self.assertEqual(len(j["owned"]), j["titles"])
 
 
-class PagesTest(unittest.TestCase):
-    """Where the binders hold each card (pool.pages): batch, page (the photo's place in its batch, in the Review
-    screen's order) and copies; the deck data carries them for the Pull list."""
+class BindersTest(unittest.TestCase):
+    """The deck data carries each binder's name, for the Pull list."""
 
-    def setUp(self):
-        self.con = fresh_db()
-        with self.con:
-            self.con.execute("INSERT INTO batches (slug, name, imported_at, pocket_cards) VALUES ('b', 'B', 'now', 2)")
-            for ph in ("P2", "P10", "P1"):  # by name: P1, P10, P2
-                self.con.execute("INSERT INTO batch_photos (batch, photo) VALUES ('b', ?)", (ph,))
-            self.con.executemany(
-                "INSERT INTO pockets (batch, photo, pos, read_state, fixed, title, cards) VALUES ('b', ?, ?, ?, ?, ?, ?)",
-                [("P1", "r1c1", "voted", 0, "Hedge Fund", None), ("P1", "r1c2", "voted", 0, "Hedge Fund", None),
-                 ("P2", "r1c1", "voted", 0, "Hedge Fund", 1),
-                 ("P2", "r1c2", "review", 0, "Wotan", None),  # not counted
-                 ("P10", "r1c1", "empty", 1, "Wotan", None)])  # fixed by hand: counted
-            db.count_pockets(self.con, "b")
-
-    def test_each_cards_pages_and_copies(self):
-        self.assertEqual(pool.pages(self.con), {"Hedge Fund": [("b", 1, 4), ("b", 3, 1)], "Wotan": [("b", 2, 2)]})
-        self.assertEqual(sum(n for _, _, n in pool.pages(self.con)["Hedge Fund"]),
-                         pool.collection(self.con)["Hedge Fund"]["copies"])
-
-    def test_in_the_deck_data_with_the_binders_names(self):
-        with self.con:
-            self.con.execute("INSERT INTO batches (slug, name) VALUES ('my-blue-folder', 'My blue folder')")
-        r = decks.build(self.con, 99)
-        self.assertEqual(r["cards"]["Hedge Fund"]["pages"], [["b", 1, 4], ["b", 3, 1]])
-        self.assertNotIn("pages", r["cards"]["Enigma"])  # in no binder
+    def test_in_the_deck_data_by_their_names(self):
+        con = fresh_db()
+        with con:
+            con.execute("INSERT INTO batches (slug, name) VALUES ('b', 'B'), ('my-blue-folder', 'My blue folder')")
+        r = decks.build(con, 99)
         self.assertEqual(r["binders"], {"b": "B", "my-blue-folder": "My blue folder"})
         js = r["js"].decode()
         self.assertEqual(json.loads(js[js.index("window.BINDERS = ") + 17:-2]), r["binders"])

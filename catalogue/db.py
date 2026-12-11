@@ -42,6 +42,10 @@ In the database (the state you own):
   assembled    decks you've built (constructed) from your cards, since assembled_at: their cards are out of the
                binders, so they count as unseen copies, less those the photos from before then still show (pool.py),
                until the deck is deconstructed (its row deleted)
+  assembled_route
+               where each constructed deck's cards were taken from (pull.py), saved when it was constructed: per
+               pocket (batch, photo, pos), the title and copies; deleted with the deck. Other decks' Pull lists treat
+               those copies as gone while the batch's photos are from before the deck was constructed
   settings     the photo-reading settings and prompt saved on the page (only what differs from ocr.py's defaults),
                and switch_dismissed: when the notice about the switch was dismissed
   meta         schema_version; switch: what the switch to photos first moved, and the cards whose copies it dropped
@@ -67,7 +71,7 @@ import paths  # noqa: E402
 from paths import DB  # noqa: E402
 SCHEMA_VERSION = 8  # 2: batches.hints, settings; 3: pockets, batch_photos, corrections.review; 4: batches.pocket_cards;
 #                     5: pockets.cards; 6: singles per card and set (singles.code); 7: photos first (switch.py);
-#                     8: batches.photos_at
+#                     8: batches.photos_at, assembled_route
 DAYS_KEPT = 14  # backups/: the end of each of the last 14 days that had changes
 _ready, _ready_lock = set(), threading.Lock()  # databases this process has checked the schema of
 
@@ -130,6 +134,14 @@ CREATE TABLE IF NOT EXISTS set_checks_before (
   updated_at TEXT NOT NULL,
   moved_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS assembled (deck_id INTEGER PRIMARY KEY, assembled_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assembled_route (
+  deck_id INTEGER NOT NULL REFERENCES assembled(deck_id) ON DELETE CASCADE,
+  batch TEXT NOT NULL,
+  photo TEXT NOT NULL,
+  pos TEXT NOT NULL,
+  title TEXT NOT NULL,
+  copies INTEGER NOT NULL CHECK (copies > 0),
+  PRIMARY KEY (deck_id, batch, photo, pos));
 CREATE TABLE IF NOT EXISTS changes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS batch_photos (

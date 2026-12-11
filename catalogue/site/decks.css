@@ -70,6 +70,8 @@ main { padding: 16px 20px; }
 .line .q { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .line .where { color: var(--muted); font-size: 12px; text-align: right; }
 .line.short .where { color: var(--missing); }
+.pline { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 4px 6px; }
+.pline .pg { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pips { color: var(--accent); letter-spacing: 1px; font-size: 10px; margin-left: 4px; vertical-align: 1px; }
 .ctext { grid-column: 1 / -1; font-size: 13px; color: var(--muted); padding: 6px 0 8px; display: grid; grid-template-columns: 120px 1fr; gap: 12px; }
 .ctext img { width: 120px; border-radius: 6px; }
