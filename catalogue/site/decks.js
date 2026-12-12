@@ -442,6 +442,42 @@ function pullTab(d) {
         .filter(Boolean).join(" · ") })).join(""));
 }
 
+/* A deck's description: NetrunnerDB's HTML (its markdown, made into HTML), cut at 2000 characters by the server.
+   Parsed where nothing runs or loads (DOMParser), then built again from a few elements only: their text, and a link's
+   href when it's http or https (NetrunnerDB's own /en/card/… made whole). Any other element gives its text, but
+   script, style and the like give nothing. Never the description's own markup. */
+const DESC_KEEP = new Set(["p", "br", "strong", "b", "em", "i", "ul", "ol", "li", "blockquote", "code", "pre", "hr"]);
+const DESC_HEAD = { h1: "h4", h2: "h4", h3: "h4", h4: "h5", h5: "h5", h6: "h5" };   // small headings, under the deck's
+const DESC_DROP = new Set(["script", "style", "template", "noscript", "iframe", "object", "embed", "textarea", "title"]);
+function descLink(href) {
+  href = (href || "").trim();
+  if (!href) return "";
+  if (/^\d{5}$/.test(href)) href = `/en/card/${href}`;   // a card's code alone
+  try {
+    const u = new URL(href, "https://netrunnerdb.com/");
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch { return ""; }
+}
+function descNodes(nodes) {
+  let out = "";
+  for (const n of nodes) {
+    if (n.nodeType === 3) { out += esc(n.nodeValue); continue; }
+    if (n.nodeType !== 1) continue;   // a comment
+    const tag = n.nodeName.toLowerCase();
+    if (DESC_DROP.has(tag)) continue;
+    const inner = descNodes(n.childNodes), href = tag === "a" ? descLink(n.getAttribute("href")) : "";
+    if (href) out += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+    else if (tag === "br" || tag === "hr") out += `<${tag}>`;
+    else if (DESC_KEEP.has(tag) || DESC_HEAD[tag]) out += `<${DESC_HEAD[tag] || tag}>${inner}</${DESC_HEAD[tag] || tag}>`;
+    else out += inner;
+  }
+  return out;
+}
+function descHTML(s) {
+  s = s.replace(/<[^>]*$/, "").replace(/&#?\w*$/, "");   // a tag or entity cut in half at the end: gone
+  return descNodes(new DOMParser().parseFromString(s, "text/html").body.childNodes);
+}
+
 let shown = null;   // the deck in the drawer: {id, tab}
 function openDeck(id, tab = "cards") {
   const d = DECKS.find((x) => x.id === id); if (!d) return;
@@ -449,6 +485,7 @@ function openDeck(id, tab = "cards") {
   const idc = CARDS[d.identity] || {};
   const total = d.cards.reduce((n, [, q]) => n + q, 0);
   const pts = d.cards.reduce((n, [t, q]) => n + ((CARDS[t] && CARDS[t].agenda_points) || 0) * q, 0);
+  const desc = d.desc ? descHTML(d.desc) : "";
   $("drawer").innerHTML = `
     <header>
       <button class="close" id="close" title="Close (Esc)">×</button>
@@ -471,7 +508,7 @@ function openDeck(id, tab = "cards") {
       </div>
     </header>
     <div class="body">${tab === "cards" ? cardsTab(d) : pullTab(d)}
-      ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ""}</div>`;
+      ${desc.trim() ? `<div class="desc">${desc}</div>` : ""}</div>`;
   $("drawer").hidden = $("shade").hidden = false;
   $("close").onclick = closeDeck;
   $("asmbtn").onclick = () => { setAssembled(id, !isAssembled(d)); openDeck(id, tab); };
