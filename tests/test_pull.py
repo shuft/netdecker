@@ -260,10 +260,26 @@ class RouteTest(unittest.TestCase):
             self.con.execute("INSERT INTO assembled (deck_id, assembled_at, routed) VALUES (202, ?, 1)", (AFTER,))
             self.con.execute("INSERT INTO assembled_route (deck_id, batch, photo, pos, title, copies) "
                              "VALUES (202, 'red', 'P1', 'r1c1', 'Ice Wall', 1)")
-        j = self.pull(201)
+        j = self.pull(201)  # constructed first: it keeps its copies; the Ice Wall is free to count, in no free pocket
         self.assertEqual(self.places(201), {"Blue": {1: [["Hedge Fund", 1]]}})
-        self.assertEqual(j["elsewhere"], [["Ice Wall", 1]])  # free to count, but in no free pocket
-        self.assertEqual(j["missing"], [{"title": "Hedge Fund", "copies": 1, "unowned": 0, "in_use": ["Other deck"]}])
+        self.assertEqual((j["elsewhere"], j["missing"]), ([["Hedge Fund", 1], ["Ice Wall", 1]], []))
+        self.assertEqual(self.pull(202)["missing"], [  # the later deck: what 201 left
+            {"title": "Enigma", "copies": 1, "unowned": 1, "in_use": []},
+            {"title": "Hedge Fund", "copies": 1, "unowned": 0, "in_use": ["Built deck"]}])
+
+    def test_the_deck_constructed_first_gets_the_copies(self):
+        """Two Hedge Fund, which both decks want: 202 constructed first gets them, 201 is short, never the reverse."""
+        self.binder("blue", [["Hedge Fund", "Hedge Fund", "Ice Wall", "Enigma"]])
+        self.construct(202)
+        with self.con:  # a second earlier: constructed in the same second, the lower id would count as first
+            self.con.execute("UPDATE assembled SET assembled_at = '2026-01-01T10:00:00'")
+        self.construct(201)
+        self.assertEqual(collection.assembled(), {"assembled": [202, 201]})  # the Decks page's order too
+        self.assertEqual(self.places(202), {"Blue": {1: [["Hedge Fund", 2], ["Enigma", 1]]}})
+        self.assertEqual(self.pull(202)["missing"], [])
+        self.assertEqual(self.places(201), {"Blue": {1: [["Ice Wall", 1]]}})
+        self.assertEqual(self.pull(201)["missing"],
+                         [{"title": "Hedge Fund", "copies": 2, "unowned": 0, "in_use": ["Other deck"]}])
 
     def test_a_list_merged_into_a_newer_one_stays_constructed(self):
         """Deck 203: the same cards as 201, scored higher: it takes over 201's list after 201 was constructed."""
@@ -431,6 +447,59 @@ await new Promise((r) => setTimeout(r));
 console.log(JSON.stringify(pulls.get(1).elsewhere));""")
         self.assertEqual(json.loads(out), [["New", 1]])
 
+
+
+@unittest.skipUnless(shutil.which("node"), "node isn't installed")
+class SharedCardsPageTest(unittest.TestCase):
+    """The Decks page's count of what each deck can use (decks.js recompute), run in node: two constructed decks want
+    both Hedge Fund. The one constructed first has them, as on the Pull list; the other is short, in use by the first."""
+
+    def run_page(self, script):
+        src = (support.CAT / "site" / "decks.js").read_text()
+        harness = """
+const src = %s;
+const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
+const esc = (s) => String(s), nCopies = (n) => `${n} cop${n === 1 ? "y" : "ies"}`;
+const CARDS = { "Ident": { owned: 3 }, "Hedge Fund": { owned: 2 }, "Ice Wall": { owned: 1 }, "Enigma": { owned: 1 } };
+const DECKS = [{ id: 1, name: "First", identity: "Ident", cards: [["Hedge Fund", 2], ["Ice Wall", 1]] },
+               { id: 2, name: "Second", identity: "Ident", cards: [["Hedge Fund", 2], ["Enigma", 1]] },
+               { id: 3, name: "Neither", identity: "Ident", cards: [["Hedge Fund", 1]] }];
+const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
+var assembled = [];
+for (const re of [/let avail = [^\\n]+/, /const deckCards = [^\\n]+/, /const isAssembled = [^\\n]+/, /const freeFor = [^\\n]+/,
+                  /const availFor = [^\\n]+/, /const inUse = [^\\n]+/]) eval(grab(re).replace(/^(let|const) /, "var "));
+eval(grab(/function recompute\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function where\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function statusBadge\\([\\s\\S]+?\\n}\\n/));
+eval(grab(/function missingCards\\([\\s\\S]+?\\n}\\n/));
+const look = () => DECKS.map((d) => ({ name: d.name, short: d.short, badge: statusBadge(d, true),
+  hf: where("Hedge Fund", 2, d).label, missing: missingCards(d) }));
+%s
+""" % (json.dumps(src), script)
+        r = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [json.loads(x) for x in r.stdout.splitlines()]
+
+    def test_the_deck_constructed_first_has_the_copies(self):
+        first, second = self.run_page("""
+assembled = [1, 2]; recompute(); console.log(JSON.stringify(look()));
+assembled = [2, 1]; recompute(); console.log(JSON.stringify(look()));""")
+        a, b, other = first
+        self.assertEqual((a["short"], a["badge"], a["hf"], a["missing"]), (0, "", "not in your binders", ""))
+        self.assertEqual((b["short"], b["hf"]), (2, "in use: First"))
+        self.assertIn("2 copies also in another constructed deck", b["badge"])
+        self.assertEqual(b["missing"], "Hedge Fund ×2 (in a constructed deck)")
+        self.assertEqual((other["short"], other["hf"]), (1, "in use: First, Second"))  # not constructed: both reserve
+        a, b, other = second  # constructed the other way round
+        self.assertEqual((a["short"], a["hf"]), (2, "in use: Second"))
+        self.assertEqual((b["short"], b["badge"]), (0, ""))
+        self.assertEqual(other["short"], 1)
+
+    def test_a_constructed_deck_short_of_copies_never_owned(self):
+        out, = self.run_page("""
+CARDS["Enigma"].owned = 0; assembled = [1, 2]; recompute(); console.log(JSON.stringify(look()));""")
+        self.assertEqual(out[1]["badge"], '<span class="badge warn">2 copies also in another constructed deck</span>'
+                                          '<span class="badge warn">1 missing</span>')
 
 
 @unittest.skipUnless(shutil.which("node"), "node isn't installed")

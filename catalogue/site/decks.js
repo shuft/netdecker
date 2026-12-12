@@ -74,20 +74,22 @@ function reloadDecks() {
     document.head.append(s);
   });
 }
-let avail = {}, usedBy = {};
+/* The constructed decks take copies in the order they were constructed (assembled is in that order), as the Pull list
+   does: a constructed deck can use what the decks constructed before it left, never short because of a later one.
+   Other decks can use what all of them leave. */
+let avail = {}, usedBy = {}, before = new Map();   // before: a constructed deck's id -> {title: [free, [deck names]]}
 const deckCards = (d) => d.identity ? [[d.identity, 1], ...d.cards] : d.cards;   // a stub may not know its identity
 const isAssembled = (d) => assembled.includes(d.id);
-function availFor(d, t) { // copies of t this deck can use: what's free, plus its own reservation if assembled
-  let a = avail[t] ?? 0;
-  if (isAssembled(d)) for (const [x, q] of deckCards(d)) if (x === t) a += q;
-  return a;
-}
+const freeFor = (d, t) => (before.get(d.id) || {})[t] || [avail[t] ?? 0, usedBy[t] || []];
+const availFor = (d, t) => freeFor(d, t)[0];   // copies of t this deck can use
+const inUse = (d, t) => [...new Set(freeFor(d, t)[1])];   // the constructed decks that have the copies it can't use
 function recompute() {
-  avail = {}; usedBy = {};
+  avail = {}; usedBy = {}; before = new Map();
   for (const [t, c] of Object.entries(CARDS)) avail[t] = c.owned;
-  for (const id of assembled) {
+  for (const id of assembled) {   // first constructed first
     const d = DECK_BY_ID.get(id);
-    for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; (usedBy[t] ||= []).push(d.name); }
+    before.set(id, Object.fromEntries(deckCards(d).map(([t]) => [t, [avail[t] ?? 0, usedBy[t] || []]])));
+    for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; usedBy[t] = [...(usedBy[t] || []), d.name]; }
   }
   for (const d of DECKS) {
     d.short = deckCards(d).reduce((n, [t, q]) => n + Math.max(0, q - Math.max(0, availFor(d, t))), 0);
@@ -180,7 +182,11 @@ function missingCards(d) {
 }
 // own: without "constructed", where the page says so already (the drawer's Deconstruct button, the Constructed tab)
 function statusBadge(d, own = false) {
-  if (isAssembled(d)) return (own ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
+  if (isAssembled(d)) {   // short: copies an earlier constructed deck has, then those not owned
+    const held = d.short - d.shortOwned;
+    return (own ? "" : '<span class="badge asmd">constructed</span>') + (held ? `<span class="badge warn">${nCopies(held)} also in another constructed deck</span>` : "")
+      + (d.shortOwned ? `<span class="badge warn">${d.shortOwned} missing</span>` : "");
+  }
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -379,7 +385,7 @@ function where(t, q, d) {
   const c = CARDS[t];
   if (!c || c.owned < q) return { key: "zz-short", label: `${q - (c ? c.owned : 0)} missing`, short: true };
   if (availFor(d, t) < q) return { key: "zz-short", short: true,
-    label: `in use: ${[...new Set((usedBy[t] || []).filter((n) => n !== d.name))].join(", ")}` };
+    label: `in use: ${inUse(d, t).join(", ")}` };
   if (c.binders) {
     const first = c.binders.split(" ")[0].split(":")[0];
     return { key: first, label: c.binders.split(" ").map((x) => BINDER(x.split(":")[0])).join(", ") };
@@ -458,7 +464,7 @@ function openDeck(id, tab = "cards") {
         <div popover id="tip_built" class="tipbox">A constructed deck's cards keep counting while they're out of your binders.</div>` : "</span>"}
         ${d.uuid ? `<a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>` : ""}
       </div>
-      ${d.identity && availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
+      ${d.identity && availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc(inUse(d, d.identity).join(", "))}` : "not owned"}</div>` : ""}
       <div class="tabs" id="tabs">
         <button data-tab="cards" class="${tab === "cards" ? "on" : ""}">Cards</button>
         <button data-tab="pull" class="${tab === "pull" ? "on" : ""}">Pull list</button>
