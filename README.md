@@ -30,7 +30,7 @@ in one container, and keeps everything in one folder.
 - **Yours to keep.** Your data stays on your machine, with a backup copy after every change and one for each of the
   last 14 days with changes.
 
-![Review: what the AI recognised in each pocket, drawn over the photo](docs/screenshots/review.jpg)
+![Review: what the AI recognised in each pocket, drawn over the photo](docs/screenshots/review.png)
 
 <table><tr>
 <td><img src="docs/screenshots/most-wanted.png" alt="Most wanted: the cards that would complete the most decks"></td>
