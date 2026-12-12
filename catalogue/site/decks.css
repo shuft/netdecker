@@ -119,7 +119,22 @@ main { padding: 16px 20px; }
 .preview { position: fixed; z-index: 12; width: 300px; pointer-events: none; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
 @media (max-width: 1000px), (hover: none) { .preview { display: none !important; } }
 .ctext .kw { color: var(--ink); }
-.desc { white-space: pre-line; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
+/* a deck's description (decks.js descHTML): NetrunnerDB's formatting, in the drawer's size and colours */
+.desc { color: var(--muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
+.desc > :first-child { margin-top: 0; }
+.desc > :last-child { margin-bottom: 0; }
+.desc p, .desc ul, .desc ol, .desc pre, .desc blockquote { margin: 0 0 10px; }
+.desc p:empty { display: none; }   /* a paragraph that held only a picture */
+.desc ul, .desc ol { padding-left: 22px; }
+.desc li { margin: 2px 0; }
+.desc h4, .desc h5 { color: var(--ink); line-height: 1.35; margin: 16px 0 6px; }
+.desc h4 { font-size: 14px; }
+.desc h5 { font-size: 13px; }
+.desc strong, .desc b { color: var(--ink); }
+.desc blockquote { border-left: 3px solid var(--line); padding-left: 12px; }
+.desc hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.desc pre { background: var(--bg); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; }
+.desc pre code { padding: 0; }
 a { color: var(--accent); }
 /* assembled decks */
 .hint { color: var(--muted); font-size: 13px; }

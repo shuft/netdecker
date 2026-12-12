@@ -206,8 +206,10 @@ def pull_list(con, deck_id):
                  another card now), by title
       missing    [{title, copies, unowned, in_use}], by title: copies the deck can't have. unowned: those you don't own;
                  in_use: the constructed decks the rest are in
-    The copies the deck can have, as the Decks page counts them: owned (pool.card_pool), less the other constructed
-    decks' (reserved()). A deck not constructed: its route is worked out now, around the pockets constructed decks
+    The copies the deck can have, as the Decks page counts them: owned (pool.card_pool), less the constructed decks'
+    (reserved()): all of them, or for a constructed deck those constructed before it (the first constructed has the
+    copies, never short because of a later one), and the copies the decks constructed after it took (pool.constructed):
+    those are in that deck, so missing here, in use by it. A deck not constructed: its route is worked out now, around the pockets constructed decks
     took. A constructed deck (saved): the route kept when it was constructed (a pocket whose photo has gone from its
     batch, or that shows another card now, left out), and the copies it took from outside the binders; then any it
     still lacks, from the pockets no constructed deck took (in any binder, one photographed since included), then
@@ -222,7 +224,10 @@ def pull_list(con, deck_id):
         raise LookupError(f"no deck {deck_id} in the decklists")
     need = without_identity(found[1])
     mine = stored_id(con, deck_id)
-    others = [r for r in reserved(con) if r[0] != mine]
+    held = reserved(con)  # in the order constructed
+    k = [r[0] for r in held].index(mine) if mine is not None else len(held)
+    others = held[:k] + [(i, held[j][1], took, at) for j, (i, _, took, at) in enumerate(pool.constructed(con))
+                         if j > k]  # before it: their cards; after it: the copies they took (named as reserved() does)
     owned = {t: r["copies"] for t, r in pool.card_pool(con).items()}
     can, missing = free_copies(owned, need, others), []
     for t, q in sorted(need.items()):

@@ -104,7 +104,7 @@ class ConstructedTest(unittest.TestCase):
         self.construct()
         self.again({"Enigma": 3})
         self.assertTrue(self.construct(on=False))  # the decks constructed changed
-        self.assertEqual(collection.assembled(), {"assembled": []})
+        self.assertEqual(collection.assembled()["assembled"], [])
         self.assertEqual(self.owned(), {"Enigma": 3})
         self.assertFalse(self.construct(on=False))  # not constructed: nothing changes
         log = [(r["action"], json.loads(r["detail"])) for r in self.con.execute("SELECT action, detail FROM changes ORDER BY id")]
@@ -218,7 +218,7 @@ class ConstructedTest(unittest.TestCase):
     def test_a_deck_the_decklists_dont_have_counts_nothing(self):
         self.construct(999)
         self.again({"Enigma": 3})
-        self.assertEqual(collection.assembled(), {"assembled": [999]})
+        self.assertEqual(collection.assembled()["assembled"], [999])
         self.assertEqual(self.owned(), {"Enigma": 3})
 
     def test_the_reservation_stays_neutral(self):
@@ -259,11 +259,11 @@ class ConstructedApiTest(unittest.TestCase):
 
     def test_constructing_and_deconstructing(self):
         s = self.srv
-        self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": []})
+        self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": [], "took": {}})
         j = s.ok("POST", "/api/assembled", {"id": 101, "on": True})
         self.assertEqual((j["ok"], j["assembled"], j["rebuilt"]), (True, [101], True))
         self.assertEqual(j["state"]["summary"], {"titles": 0, "cards": 0})  # none of its cards owned: still none
-        self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": [101]})
+        self.assertEqual(s.ok("GET", "/api/assembled"), {"assembled": [101], "took": {"101": {}}})
         self.assertEqual(s.ok("GET", "/api/owned")["owned"], [])
         self.assertEqual(s.ok("POST", "/api/assembled", {"id": 101, "on": True})["rebuilt"], False)  # already
 

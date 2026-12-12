@@ -38,22 +38,29 @@ const inScope = (d) => mode === "wanted" ? shortOf(d) > 0 : d.short <= state.mis
 const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
 // The server's database is the record; localStorage keeps a copy for when the page has no server.
 let assembled = JSON.parse(localStorage.getItem("assembled") || "[]").filter((id) => DECK_BY_ID.has(id));
+let took = {};   // a constructed deck's id -> {title: copies}: the copies it took, which are in it (the server's)
+// The server's list, in the order constructed, and the copies each took: what the page counts by from then on.
+// A constructed deck the decklists no longer have is in DECKS still (a stub, from what was saved with it).
+function useServer(j) {
+  assembled = j.assembled.filter((id) => DECK_BY_ID.has(id));
+  took = j.took || {};
+  localStorage.setItem("assembled", JSON.stringify(assembled));
+  recompute(); renderAssembled(); refresh(true);
+}
 async function syncAssembled() {
   try {
-    let ids = (await api("api/assembled")).assembled;
+    let j = await api("api/assembled");
     const local = JSON.parse(localStorage.getItem("assembled") || "[]");
     if (!localStorage.getItem("assembledOnServer") && local.length) {   // once per browser: bring its old list over
-      ids = await postAssembled({ import: local });   // refused: tried again on the next visit
+      j = await postAssembled({ import: local });   // refused: tried again on the next visit
     }
     localStorage.setItem("assembledOnServer", "1");
-    assembled = ids.filter((id) => DECK_BY_ID.has(id));
-    localStorage.setItem("assembled", JSON.stringify(assembled));
-    recompute(); renderAssembled(); refresh(true);
+    useServer(j);
   } catch { /* no server: keep the local copy */ }
 }
-const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's list after the change
+const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's answer: its list after the change
   if (j.rebuilt) reloadDecks().catch(() => {});   // a deck's cards count while it's constructed: the copies changed
-  return j.assembled;
+  return j;
 });
 /* The deck data again, after the copies owned changed (a deck constructed or deconstructed): CARDS and DECKS replaced,
    the constructed decks' cards set aside again, and the page drawn again. */
@@ -74,20 +81,30 @@ function reloadDecks() {
     document.head.append(s);
   });
 }
-let avail = {}, usedBy = {};
+/* The constructed decks take copies in the order they were constructed (assembled is in that order), as the Pull list
+   does: a constructed deck can use what the decks constructed before it left, less the copies a later one took (they
+   are in that deck). Other decks can use what all of them leave. */
+let avail = {}, usedBy = {}, before = new Map();   // before: a constructed deck's id -> {title: [free, [deck names]]}
 const deckCards = (d) => d.identity ? [[d.identity, 1], ...d.cards] : d.cards;   // a stub may not know its identity
 const isAssembled = (d) => assembled.includes(d.id);
-function availFor(d, t) { // copies of t this deck can use: what's free, plus its own reservation if assembled
-  let a = avail[t] ?? 0;
-  if (isAssembled(d)) for (const [x, q] of deckCards(d)) if (x === t) a += q;
-  return a;
-}
+const freeFor = (d, t) => (before.get(d.id) || {})[t] || [avail[t] ?? 0, usedBy[t] || []];
+const availFor = (d, t) => freeFor(d, t)[0];   // copies of t this deck can use
+const inUse = (d, t) => [...new Set(freeFor(d, t)[1])];   // the constructed decks that have the copies it can't use
 function recompute() {
-  avail = {}; usedBy = {};
+  avail = {}; usedBy = {}; before = new Map();
   for (const [t, c] of Object.entries(CARDS)) avail[t] = c.owned;
-  for (const id of assembled) {
+  for (const id of assembled) {   // first constructed first
     const d = DECK_BY_ID.get(id);
-    for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; (usedBy[t] ||= []).push(d.name); }
+    before.set(id, Object.fromEntries(deckCards(d).map(([t]) => [t, [avail[t] ?? 0, usedBy[t] || []]])));
+    for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; usedBy[t] = [...(usedBy[t] || []), d.name]; }
+  }
+  const later = {};   // title -> [copies, [deck names]]: what the decks constructed after this one took
+  for (const id of [...assembled].reverse()) {
+    const mine = before.get(id);
+    for (const [t, [n, by]] of Object.entries(later)) if (mine[t]) mine[t] = [mine[t][0] - n, [...mine[t][1], ...by]];
+    for (const [t, q] of Object.entries(took[id] || {})) {
+      if (q > 0) later[t] = [(later[t] || [0])[0] + q, [...(later[t] || [0, []])[1], DECK_BY_ID.get(id).name]];
+    }
   }
   for (const d of DECKS) {
     d.short = deckCards(d).reduce((n, [t, q]) => n + Math.max(0, q - Math.max(0, availFor(d, t))), 0);
@@ -127,7 +144,7 @@ function setAssembled(id, on) {
   assembled = on ? [...new Set([...assembled, id])] : assembled.filter((x) => x !== id);
   localStorage.setItem("assembled", JSON.stringify(assembled));
   recompute(); renderAssembled(); refresh(true);
-  postAssembled({ id, on }).catch(() => {});
+  postAssembled({ id, on }).then(useServer).catch(() => {});   // the server's order, and what each deck took
 }
 
 function buildFactionFilters() {
@@ -180,7 +197,11 @@ function missingCards(d) {
 }
 // own: without "constructed", where the page says so already (the drawer's Deconstruct button, the Constructed tab)
 function statusBadge(d, own = false) {
-  if (isAssembled(d)) return (own ? "" : '<span class="badge asmd">constructed</span>') + (d.short ? `<span class="badge warn">${nCopies(d.short)} also in another constructed deck</span>` : "");
+  if (isAssembled(d)) {   // short: copies an earlier constructed deck has, then those not owned
+    const held = d.short - d.shortOwned;
+    return (own ? "" : '<span class="badge asmd">constructed</span>') + (held ? `<span class="badge warn">${nCopies(held)} also in another constructed deck</span>` : "")
+      + (d.shortOwned ? `<span class="badge warn">${d.shortOwned} missing</span>` : "");
+  }
   return d.short ? `<span class="badge warn">${d.short} missing</span>` : '<span class="badge ok">buildable</span>';
 }
 
@@ -353,15 +374,17 @@ const TYPE_NAMES = { agenda: "Agendas", asset: "Assets", upgrade: "Upgrades", op
   event: "Events", hardware: "Hardware", resource: "Resources", program: "Programs" };
 const SYMBOLS = { "[credit]": "¢", "[click]": "⏱", "[subroutine]": "↳", "[recurring-credit]": "¢↻", "[trash]": "🗑",
   "[mu]": "MU", "[link]": "link", "[interrupt]": "⚡" };
+// a game symbol or faction as text, by its name (credit, click, anarch…): the card text's [credit], a description's
+// <span class="icon icon-credit">; undefined for a name not known
+const symbolText = (k) => SYMBOLS[`[${k}]`] ?? FACTION_NAMES[k];
 const BINDER = (b) => (window.BINDERS || {})[b] || b;   // a binder's name (its batch's), by its slug
 const IMG = (c) => `img/${c.code}.jpg`;
 
 function cardText(c) {
   let s = esc(c.text || "");
-  for (const [k, v] of Object.entries(SYMBOLS)) s = s.split(esc(k)).join(v);
   s = s.replace(/&lt;(\/?)(strong|em|trace|errata)&gt;/g, (m, slash, tag) =>
     tag === "strong" ? `<${slash}b>` : tag === "em" || tag === "errata" ? `<${slash}i>` : slash ? "" : "Trace ");
-  s = s.replace(/\[([a-z-]+)\]/g, (m, f) => FACTION_NAMES[f] ? FACTION_NAMES[f] : m);
+  s = s.replace(/\[([a-z-]+)\]/g, (m, k) => symbolText(k) ?? m);
   const bits = [c.type.toUpperCase() + (c.kw ? ": " + esc(c.kw) : ""),
     c.cost != null ? `cost ${c.cost}` : "", c.strength != null ? `str ${c.strength}` : "",
     c.memory_cost != null ? `${c.memory_cost} MU` : "", c.advancement_cost != null ? `adv ${c.advancement_cost}` : "",
@@ -379,7 +402,7 @@ function where(t, q, d) {
   const c = CARDS[t];
   if (!c || c.owned < q) return { key: "zz-short", label: `${q - (c ? c.owned : 0)} missing`, short: true };
   if (availFor(d, t) < q) return { key: "zz-short", short: true,
-    label: `in use: ${[...new Set((usedBy[t] || []).filter((n) => n !== d.name))].join(", ")}` };
+    label: `in use: ${inUse(d, t).join(", ")}` };
   if (c.binders) {
     const first = c.binders.split(" ")[0].split(":")[0];
     return { key: first, label: c.binders.split(" ").map((x) => BINDER(x.split(":")[0])).join(", ") };
@@ -436,6 +459,56 @@ function pullTab(d) {
         .filter(Boolean).join(" · ") })).join(""));
 }
 
+/* A deck's description: NetrunnerDB's HTML (its markdown, made into HTML), cut at 2000 characters by the server.
+   Parsed where nothing runs or loads (DOMParser), then built again from a few elements only: their text, and a link's
+   href when it's http or https (NetrunnerDB's own /en/card/… made whole), and the game symbols as the card text shows
+   them. Any other element gives its text (a table's cells a space apart, a line break after a row or block), but
+   script, style and the like give nothing. Never the description's own markup. */
+const DESC_KEEP = new Set(["p", "br", "strong", "b", "em", "i", "ul", "ol", "li", "blockquote", "code", "pre", "hr"]);
+const DESC_HEAD = { h1: "h4", h2: "h4", h3: "h4", h4: "h5", h5: "h5", h6: "h5" };   // small headings, under the deck's
+const DESC_DROP = new Set(["script", "style", "template", "noscript", "iframe", "object", "embed", "textarea", "title"]);
+const DESC_LINE = new Set(["div", "tr", "table", "center", "section", "article", "header", "footer", "aside", "nav", "main",
+  "figure", "figcaption", "caption", "dl", "dt", "dd", "form", "fieldset", "details", "summary", "address"]);
+const DESC_ENDS = /(<br>|<hr>|<\/(p|ul|ol|li|blockquote|pre|h4|h5)>)$/;   // a line ends here already
+function descIcon(n) {   // <span class="icon icon-credit">: the symbol, if it's one known
+  const k = ((n.getAttribute("class") || "").match(/(?:^|\s)icon-([a-z-]+)(?=\s|$)/) || [])[1];
+  return (k && symbolText(k)) || "";
+}
+function descLink(href) {
+  href = (href || "").trim();
+  if (!href) return "";
+  if (/^\d{5}$/.test(href)) href = `/en/card/${href}`;   // a card's code alone
+  try {
+    const u = new URL(href, "https://netrunnerdb.com/");
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "";
+  } catch { return ""; }
+}
+function descNodes(nodes) {
+  let out = "";
+  for (const n of nodes) {
+    if (n.nodeType === 3) { out += esc(n.nodeValue); continue; }
+    if (n.nodeType !== 1) continue;   // a comment
+    const tag = n.nodeName.toLowerCase();
+    if (DESC_DROP.has(tag)) continue;
+    const icon = tag === "span" ? descIcon(n) : "";
+    if (icon) { out += esc(icon); continue; }
+    const inner = descNodes(n.childNodes), href = tag === "a" ? descLink(n.getAttribute("href")) : "";
+    if (href) out += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+    else if (tag === "br" || tag === "hr") out += `<${tag}>`;
+    else if (DESC_KEEP.has(tag) || DESC_HEAD[tag]) out += `<${DESC_HEAD[tag] || tag}>${inner}</${DESC_HEAD[tag] || tag}>`;
+    else if (tag === "td" || tag === "th") out += inner.trim() ? inner.trim() + " " : "";
+    else if (DESC_LINE.has(tag)) {
+      const line = inner.trimEnd(), lead = line && out.trim() && !DESC_ENDS.test(out.trimEnd());   // on a line of its own
+      out += (lead ? "<br>" : "") + (line && !DESC_ENDS.test(line) ? line + "<br>" : line);
+    } else out += inner;
+  }
+  return out;
+}
+function descHTML(s) {
+  s = s.replace(/<[^>]*$/, "").replace(/&#?\w*$/, "");   // a tag or entity cut in half at the end: gone
+  return descNodes(new DOMParser().parseFromString(s, "text/html").body.childNodes);
+}
+
 let shown = null;   // the deck in the drawer: {id, tab}
 function openDeck(id, tab = "cards") {
   const d = DECKS.find((x) => x.id === id); if (!d) return;
@@ -443,6 +516,7 @@ function openDeck(id, tab = "cards") {
   const idc = CARDS[d.identity] || {};
   const total = d.cards.reduce((n, [, q]) => n + q, 0);
   const pts = d.cards.reduce((n, [t, q]) => n + ((CARDS[t] && CARDS[t].agenda_points) || 0) * q, 0);
+  const desc = d.desc ? descHTML(d.desc) : "";
   $("drawer").innerHTML = `
     <header>
       <button class="close" id="close" title="Close (Esc)">×</button>
@@ -458,14 +532,14 @@ function openDeck(id, tab = "cards") {
         <div popover id="tip_built" class="tipbox">A constructed deck's cards keep counting while they're out of your binders.</div>` : "</span>"}
         ${d.uuid ? `<a href="https://netrunnerdb.com/en/decklist/${d.uuid}" target="_blank" rel="noopener">NetrunnerDB ↗</a>` : ""}
       </div>
-      ${d.identity && availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc((usedBy[d.identity] || []).join(", "))}` : "not owned"}</div>` : ""}
+      ${d.identity && availFor(d, d.identity) < 1 ? `<div class="missing">Identity ${CARDS[d.identity] && CARDS[d.identity].owned ? `in use: ${esc(inUse(d, d.identity).join(", "))}` : "not owned"}</div>` : ""}
       <div class="tabs" id="tabs">
         <button data-tab="cards" class="${tab === "cards" ? "on" : ""}">Cards</button>
         <button data-tab="pull" class="${tab === "pull" ? "on" : ""}">Pull list</button>
       </div>
     </header>
     <div class="body">${tab === "cards" ? cardsTab(d) : pullTab(d)}
-      ${d.desc ? `<div class="desc">${esc(d.desc)}</div>` : ""}</div>`;
+      ${desc.trim() ? `<div class="desc">${desc}</div>` : ""}</div>`;
   $("drawer").hidden = $("shade").hidden = false;
   $("close").onclick = closeDeck;
   $("asmbtn").onclick = () => { setAssembled(id, !isAssembled(d)); openDeck(id, tab); };
