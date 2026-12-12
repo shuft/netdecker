@@ -250,11 +250,15 @@ def owned_cards():
 
 
 def assembled():
-    """The decks constructed (assembled), in the order they were: {assembled: [ids]}, each under the id the deck browser
-    shows it by (identical lists are merged under the best scored one, which a newer list can take over)."""
+    """The decks constructed (assembled), in the order they were: {assembled: [ids], took: {id: {title: copies}}}, each
+    under the id the deck browser shows it by (identical lists are merged under the best scored one, which a newer
+    list can take over); took: the copies each took (pool.constructed), which are in that deck."""
     with reading() as con:
-        ids = [r[0] for r in con.execute("SELECT deck_id FROM assembled ORDER BY assembled_at, deck_id")]
-    return {"assembled": list(dict.fromkeys(decks.kept_id(i) or i for i in ids))}  # one id per deck
+        rows = owned.constructed(con)
+    took = {}
+    for i, _, got, _ in rows:
+        took.setdefault(decks.kept_id(i) or i, got)  # one id per deck: the earliest constructed
+    return {"assembled": list(took), "took": {str(i): got for i, got in took.items()}}
 
 
 def save_routes():
@@ -272,7 +276,8 @@ def save_routes():
 
 
 def set_assembled(body):
-    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list. Any id
+    """{"id": deck, "on": bool} constructs or deconstructs one deck; {"import": [ids]} adds a browser's old list, in its
+    order. Any id
     of identical lists merged is the same deck. A constructed deck's cards are out of the binders: they count, less
     those the photos from before, the sets and the singles still count (pool.deck_parts), until it's deconstructed.
     Constructing saves the copies the deck took and its route (pull.save_routes); deconstructing deletes them, so those
@@ -283,10 +288,12 @@ def set_assembled(body):
     changed = False
     with writing() as con:
         if "import" in body:
-            add = [i for i in sorted({int(i) for i in body["import"]}) if pull.stored_id(con, i) is None]
+            add = [i for i in dict.fromkeys(int(i) for i in body["import"]) if pull.stored_id(con, i) is None]
             add = [i for n, i in enumerate(add) if all(decks.kept_id(i) is None or decks.kept_id(i) != decks.kept_id(j)
                                                        for j in add[:n])]  # one id per list
-            con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", [(i, db.now()) for i in add])
+            # in the browser's order: the first constructed first
+            con.executemany("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)",
+                            list(zip(add, db.constructed_at(con, len(add)))))
             if add:
                 pull.save_routes(con)
                 changed = True
@@ -296,7 +303,8 @@ def set_assembled(body):
             mine = pull.stored_ids(con, i)
             if on:
                 if not mine:
-                    con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)", (i, db.now()))
+                    con.execute("INSERT INTO assembled (deck_id, assembled_at) VALUES (?, ?)",
+                                (i, *db.constructed_at(con)))
                     pull.save_routes(con)
                     changed = True
                     db.log(con, "assemble", deck=i)

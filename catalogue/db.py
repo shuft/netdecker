@@ -39,7 +39,8 @@ In the database (the state you own):
   products_before, set_checks_before
                the sets and set checks the switch to photos first moved out (schema 7: switch.py), each with
                moved_at; kept for the record, and copied back when one is restored
-  assembled    decks you've built (constructed) from your cards, since assembled_at, and the deck's name then: their
+  assembled    decks you've built (constructed) from your cards, since assembled_at (to the microsecond, each later
+               than the one before: constructed_at), and the deck's name then: their
                cards are out of the binders, so they count as unseen copies, less those the photos from before then
                and the manually added sets and copies still count (pool.py), until the deck is deconstructed (its row
                deleted); routed: 1 once its cards and route are saved (pull.py: when it's constructed; a deck
@@ -68,7 +69,7 @@ it was (when that file is there already, it's kept, and the new copy's name has 
 the switch is switched again when the app opens it.
 """
 import csv, json, os, shutil, sqlite3, sys, threading, time
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -190,6 +191,16 @@ POCKET_CARDS_FILE = "pocket-cards.txt"  # in runs/<slug>: a batch's cards per po
 
 def now():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def constructed_at(con, n=1):
+    """n times to construct decks at (assembled_at), in order: now to the microsecond, each later than every deck
+    constructed already, so the order decks were constructed is never a tie."""
+    at = datetime.now()
+    last = con.execute("SELECT MAX(assembled_at) FROM assembled").fetchone()[0]
+    if last and at.isoformat(timespec="microseconds") <= last:
+        at = datetime.fromisoformat(last) + timedelta(microseconds=1)
+    return [(at + timedelta(microseconds=k)).isoformat(timespec="microseconds") for k in range(n)]
 
 
 def connect(path=None):

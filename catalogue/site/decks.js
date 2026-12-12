@@ -38,22 +38,29 @@ const inScope = (d) => mode === "wanted" ? shortOf(d) > 0 : d.short <= state.mis
 const DECK_BY_ID = new Map(DECKS.map((d) => [d.id, d]));
 // The server's database is the record; localStorage keeps a copy for when the page has no server.
 let assembled = JSON.parse(localStorage.getItem("assembled") || "[]").filter((id) => DECK_BY_ID.has(id));
+let took = {};   // a constructed deck's id -> {title: copies}: the copies it took, which are in it (the server's)
+// The server's list, in the order constructed, and the copies each took: what the page counts by from then on.
+// A constructed deck the decklists no longer have is in DECKS still (a stub, from what was saved with it).
+function useServer(j) {
+  assembled = j.assembled.filter((id) => DECK_BY_ID.has(id));
+  took = j.took || {};
+  localStorage.setItem("assembled", JSON.stringify(assembled));
+  recompute(); renderAssembled(); refresh(true);
+}
 async function syncAssembled() {
   try {
-    let ids = (await api("api/assembled")).assembled;
+    let j = await api("api/assembled");
     const local = JSON.parse(localStorage.getItem("assembled") || "[]");
     if (!localStorage.getItem("assembledOnServer") && local.length) {   // once per browser: bring its old list over
-      ids = await postAssembled({ import: local });   // refused: tried again on the next visit
+      j = await postAssembled({ import: local });   // refused: tried again on the next visit
     }
     localStorage.setItem("assembledOnServer", "1");
-    assembled = ids.filter((id) => DECK_BY_ID.has(id));
-    localStorage.setItem("assembled", JSON.stringify(assembled));
-    recompute(); renderAssembled(); refresh(true);
+    useServer(j);
   } catch { /* no server: keep the local copy */ }
 }
-const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's list after the change
+const postAssembled = (body) => api("api/assembled", body).then((j) => {   // the server's answer: its list after the change
   if (j.rebuilt) reloadDecks().catch(() => {});   // a deck's cards count while it's constructed: the copies changed
-  return j.assembled;
+  return j;
 });
 /* The deck data again, after the copies owned changed (a deck constructed or deconstructed): CARDS and DECKS replaced,
    the constructed decks' cards set aside again, and the page drawn again. */
@@ -75,8 +82,8 @@ function reloadDecks() {
   });
 }
 /* The constructed decks take copies in the order they were constructed (assembled is in that order), as the Pull list
-   does: a constructed deck can use what the decks constructed before it left, never short because of a later one.
-   Other decks can use what all of them leave. */
+   does: a constructed deck can use what the decks constructed before it left, less the copies a later one took (they
+   are in that deck). Other decks can use what all of them leave. */
 let avail = {}, usedBy = {}, before = new Map();   // before: a constructed deck's id -> {title: [free, [deck names]]}
 const deckCards = (d) => d.identity ? [[d.identity, 1], ...d.cards] : d.cards;   // a stub may not know its identity
 const isAssembled = (d) => assembled.includes(d.id);
@@ -90,6 +97,14 @@ function recompute() {
     const d = DECK_BY_ID.get(id);
     before.set(id, Object.fromEntries(deckCards(d).map(([t]) => [t, [avail[t] ?? 0, usedBy[t] || []]])));
     for (const [t, q] of deckCards(d)) { avail[t] = (avail[t] ?? 0) - q; usedBy[t] = [...(usedBy[t] || []), d.name]; }
+  }
+  const later = {};   // title -> [copies, [deck names]]: what the decks constructed after this one took
+  for (const id of [...assembled].reverse()) {
+    const mine = before.get(id);
+    for (const [t, [n, by]] of Object.entries(later)) if (mine[t]) mine[t] = [mine[t][0] - n, [...mine[t][1], ...by]];
+    for (const [t, q] of Object.entries(took[id] || {})) {
+      if (q > 0) later[t] = [(later[t] || [0])[0] + q, [...(later[t] || [0, []])[1], DECK_BY_ID.get(id).name]];
+    }
   }
   for (const d of DECKS) {
     d.short = deckCards(d).reduce((n, [t, q]) => n + Math.max(0, q - Math.max(0, availFor(d, t))), 0);
@@ -129,7 +144,7 @@ function setAssembled(id, on) {
   assembled = on ? [...new Set([...assembled, id])] : assembled.filter((x) => x !== id);
   localStorage.setItem("assembled", JSON.stringify(assembled));
   recompute(); renderAssembled(); refresh(true);
-  postAssembled({ id, on }).catch(() => {});
+  postAssembled({ id, on }).then(useServer).catch(() => {});   // the server's order, and what each deck took
 }
 
 function buildFactionFilters() {
