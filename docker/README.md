@@ -9,7 +9,7 @@ The image holds code only. Everything Netdecker keeps is under `/data`, which yo
 
 | Folder | What's in it |
 |---|---|
-| `collection/` | the database (`netdecker.db`), its backups (`netdecker-snapshot.db`, `netdecker-dump.sql`, `backups/`), and the AI's readings of each batch (`runs/`) |
+| `collection/` | the database (`netdecker.db`), its backups (`netdecker-snapshot.db`, `netdecker-dump.sql`, `backups/`), and what the AI recognised in each batch (`runs/`) |
 | `photos/` | your card photos, one folder per batch |
 | `nrdb/` | NetrunnerDB's card data, set symbols and decklists: downloaded again by a refresh |
 | `card-images/` | card pictures, fetched from NetrunnerDB as they're needed |
@@ -43,7 +43,7 @@ the entrypoint needs. Docker's defaults include them.
 ## Networks
 
 Netdecker has to reach two places: NetrunnerDB (for card data, decklists and pictures) and your AI server (for
-reading photos). With Docker's default network both work, and an AI server on the same computer is
+processing photos). With Docker's default network both work, and an AI server on the same computer is
 `http://host.docker.internal:<port>/v1` (the compose file maps that name on Linux). An AI server in a container on a
 macvlan or ipvlan network can't be reached from a bridge container on the same host: put Netdecker on that network
 too.
