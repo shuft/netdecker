@@ -14,11 +14,12 @@ Your binder photos are now your collection. Sets and cards that aren't in a bind
 - **Unchecked cards:** cards the AI wasn't sure of aren't counted until you check them. Each batch and the page
   headers say how many are left.
 - **Constructed decks:** Construct a deck and its cards keep counting while they're out of your binders, never twice,
-  and never more than you had free. Deconstruct frees them for other decks. The Constructed tab shows each deck as a
-  stack of its cards.
+  and never more than you had free. When two constructed decks need the same cards, the one constructed first gets
+  them. Deconstruct frees them for other decks. The Constructed tab shows each deck as a stack of its cards.
 - **Pull list:** a deck's Pull list says which binder and page to take each card from, then what's not in your
   binders, then what's missing or in another constructed deck. A deck constructed later never sends you to pockets an
   earlier one emptied.
+- **Deck descriptions:** shown with their formatting, game symbols included.
 - **Binders:** the tab for importing photos is now Binders, with New import and Imported.
 - **Switches and chips:** on/off settings are switches, and the Decks faction filters are chips. The Decks sidebar has
   the same gap above every filter.
