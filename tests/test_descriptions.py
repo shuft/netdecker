@@ -46,8 +46,11 @@ class DescriptionTest(unittest.TestCase):
 const src = %s;
 const grab = (re) => { const m = src.match(re); if (!m) throw new Error("not found: " + re); return m[0]; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-for (const re of [/const DESC_KEEP = [^\\n]+/, /const DESC_HEAD = [^\\n]+/, /const DESC_DROP = [^\\n]+/])
+for (const re of [/const FACTION_NAMES = {[\\s\\S]+?};/, /const SYMBOLS = {[\\s\\S]+?};/, /const symbolText = [^\\n]+/,
+                  /const DESC_KEEP = [^\\n]+/, /const DESC_HEAD = [^\\n]+/, /const DESC_DROP = [^\\n]+/,
+                  /const DESC_LINE = [^;]+;/, /const DESC_ENDS = [^\\n]+/])
   eval(grab(re).replace(/^const /, "var "));
+eval(grab(/function descIcon\\([\\s\\S]+?\\n}\\n/));
 eval(grab(/function descLink\\([\\s\\S]+?\\n}\\n/));
 eval(grab(/function descNodes\\([\\s\\S]+?\\n}\\n/));
 eval(grab(/function descHTML\\([\\s\\S]+?\\n}\\n/));
@@ -72,9 +75,20 @@ console.log(JSON.stringify(%s.map(descHTML)));
                                      '<iframe src="https://example.org">frame</iframe>'), "<p>Hi</p>")
 
     def test_other_elements_give_their_text(self):
+        """A table's cells a space apart, a line break after a row or block; none after one that ends a line."""
         self.assertEqual(self.render('<center><span class="big">Big</span> <u>deck</u></center><img src="x.png" alt="x">'
-                                     '<form><button>go</button></form><table><tr><td>cell</td></tr></table>'),
-                         "Big deckgocell")
+                                     '<form><button>go</button></form><table><tr><th>Card</th><th>Copies</th></tr>'
+                                     '<tr><td>Hedge Fund</td><td>3</td></tr></table><div><p>Para</p></div><div></div>'
+                                     '<div>a<div>b</div></div>'),
+                         "Big deck<br>go<br>Card Copies<br>Hedge Fund 3<br><p>Para</p>a<br>b<br>")
+
+    def test_game_symbols(self):
+        """As the card text shows them; a class not known gives nothing."""
+        self.assertEqual(self.render('<p>Gain 3<span class="icon icon-credit"></span>, <span class="icon icon-click">'
+                                     '</span><span class="icon icon-click"></span>: <span class="icon icon-subroutine">'
+                                     '</span> End the run. <span class="icon icon-anarch"></span> '
+                                     '<span class="icon icon-bogus"></span><span class="icon-credit2"></span></p>'),
+                         "<p>Gain 3¢, ⏱⏱: ↳ End the run. Anarch </p>")
 
     def test_attributes_and_event_handlers_dropped(self):
         out = self.render('<p onclick="steal()" class="x" style="color: red">A <strong onmouseover="steal()">B</strong></p>'

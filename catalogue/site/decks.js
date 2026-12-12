@@ -374,15 +374,17 @@ const TYPE_NAMES = { agenda: "Agendas", asset: "Assets", upgrade: "Upgrades", op
   event: "Events", hardware: "Hardware", resource: "Resources", program: "Programs" };
 const SYMBOLS = { "[credit]": "¢", "[click]": "⏱", "[subroutine]": "↳", "[recurring-credit]": "¢↻", "[trash]": "🗑",
   "[mu]": "MU", "[link]": "link", "[interrupt]": "⚡" };
+// a game symbol or faction as text, by its name (credit, click, anarch…): the card text's [credit], a description's
+// <span class="icon icon-credit">; undefined for a name not known
+const symbolText = (k) => SYMBOLS[`[${k}]`] ?? FACTION_NAMES[k];
 const BINDER = (b) => (window.BINDERS || {})[b] || b;   // a binder's name (its batch's), by its slug
 const IMG = (c) => `img/${c.code}.jpg`;
 
 function cardText(c) {
   let s = esc(c.text || "");
-  for (const [k, v] of Object.entries(SYMBOLS)) s = s.split(esc(k)).join(v);
   s = s.replace(/&lt;(\/?)(strong|em|trace|errata)&gt;/g, (m, slash, tag) =>
     tag === "strong" ? `<${slash}b>` : tag === "em" || tag === "errata" ? `<${slash}i>` : slash ? "" : "Trace ");
-  s = s.replace(/\[([a-z-]+)\]/g, (m, f) => FACTION_NAMES[f] ? FACTION_NAMES[f] : m);
+  s = s.replace(/\[([a-z-]+)\]/g, (m, k) => symbolText(k) ?? m);
   const bits = [c.type.toUpperCase() + (c.kw ? ": " + esc(c.kw) : ""),
     c.cost != null ? `cost ${c.cost}` : "", c.strength != null ? `str ${c.strength}` : "",
     c.memory_cost != null ? `${c.memory_cost} MU` : "", c.advancement_cost != null ? `adv ${c.advancement_cost}` : "",
@@ -459,11 +461,19 @@ function pullTab(d) {
 
 /* A deck's description: NetrunnerDB's HTML (its markdown, made into HTML), cut at 2000 characters by the server.
    Parsed where nothing runs or loads (DOMParser), then built again from a few elements only: their text, and a link's
-   href when it's http or https (NetrunnerDB's own /en/card/… made whole). Any other element gives its text, but
+   href when it's http or https (NetrunnerDB's own /en/card/… made whole), and the game symbols as the card text shows
+   them. Any other element gives its text (a table's cells a space apart, a line break after a row or block), but
    script, style and the like give nothing. Never the description's own markup. */
 const DESC_KEEP = new Set(["p", "br", "strong", "b", "em", "i", "ul", "ol", "li", "blockquote", "code", "pre", "hr"]);
 const DESC_HEAD = { h1: "h4", h2: "h4", h3: "h4", h4: "h5", h5: "h5", h6: "h5" };   // small headings, under the deck's
 const DESC_DROP = new Set(["script", "style", "template", "noscript", "iframe", "object", "embed", "textarea", "title"]);
+const DESC_LINE = new Set(["div", "tr", "table", "center", "section", "article", "header", "footer", "aside", "nav", "main",
+  "figure", "figcaption", "caption", "dl", "dt", "dd", "form", "fieldset", "details", "summary", "address"]);
+const DESC_ENDS = /(<br>|<hr>|<\/(p|ul|ol|li|blockquote|pre|h4|h5)>)$/;   // a line ends here already
+function descIcon(n) {   // <span class="icon icon-credit">: the symbol, if it's one known
+  const k = ((n.getAttribute("class") || "").match(/(?:^|\s)icon-([a-z-]+)(?=\s|$)/) || [])[1];
+  return (k && symbolText(k)) || "";
+}
 function descLink(href) {
   href = (href || "").trim();
   if (!href) return "";
@@ -480,11 +490,17 @@ function descNodes(nodes) {
     if (n.nodeType !== 1) continue;   // a comment
     const tag = n.nodeName.toLowerCase();
     if (DESC_DROP.has(tag)) continue;
+    const icon = tag === "span" ? descIcon(n) : "";
+    if (icon) { out += esc(icon); continue; }
     const inner = descNodes(n.childNodes), href = tag === "a" ? descLink(n.getAttribute("href")) : "";
     if (href) out += `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
     else if (tag === "br" || tag === "hr") out += `<${tag}>`;
     else if (DESC_KEEP.has(tag) || DESC_HEAD[tag]) out += `<${DESC_HEAD[tag] || tag}>${inner}</${DESC_HEAD[tag] || tag}>`;
-    else out += inner;
+    else if (tag === "td" || tag === "th") out += inner.trim() ? inner.trim() + " " : "";
+    else if (DESC_LINE.has(tag)) {
+      const line = inner.trimEnd(), lead = line && out.trim() && !DESC_ENDS.test(out.trimEnd());   // on a line of its own
+      out += (lead ? "<br>" : "") + (line && !DESC_ENDS.test(line) ? line + "<br>" : line);
+    } else out += inner;
   }
   return out;
 }
